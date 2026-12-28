@@ -326,7 +326,22 @@ body.topbar-modal-open {
     };
   }
 
+  // Goals, Gym and Finance don't sync water or stack themselves, so do it
+  // here: otherwise the counts go stale and "+" builds on an old number.
+  function startCountSync() {
+    if (typeof window.initCloudSync !== 'function') return;
+    if (/\/(health|po-water)(\.html)?$/.test(window.location.pathname)) return;
+    window.initCloudSync({
+      appKey: 'health',
+      syncedKeys: ['stack:items', 'stack:version', 'stack:low', 'po_water_v1'],
+      syncedPrefixes: ['stack:taken:'],
+      onApplied: render
+    });
+  }
+
   async function pushWaterMergedToSupabase(localWater) {
+    // sync.js already uploads the change on pages that load it.
+    if (typeof window.initCloudSync === 'function') return;
     // Only do this when we're NOT on the health page — health page
     // has its own sync that already detects the localStorage change.
     if (window.location.pathname.endsWith('/health.html') ||
@@ -357,6 +372,8 @@ body.topbar-modal-open {
     state.logs[k] = (state.logs[k] || 0) + 1;
     try { localStorage.setItem('po_water_v1', JSON.stringify(state)); } catch (e) {}
     render();
+    // Let the open page pick up the new count (the Water page keeps its own copy).
+    window.dispatchEvent(new Event('storage'));
 
     const btn = document.getElementById('topbarWaterAdd');
     if (btn) {
@@ -420,12 +437,14 @@ body.topbar-modal-open {
     const btn = document.getElementById('topbarWaterAdd');
     if (btn) btn.addEventListener('click', (e) => { e.preventDefault(); addWater(); });
     render();
+    startCountSync();
     lockGestures();
     startModalLock();
 
     // Re-render when localStorage changes from another tab/window OR when
     // the page becomes visible (sync may have pulled in the background).
     window.addEventListener('storage', render);
+    window.addEventListener('water-changed', render);
     window.addEventListener('focus', render);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 

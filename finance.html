@@ -616,6 +616,7 @@ html, body { scrollbar-width: none; -ms-overflow-style: none; }
   .bot-tab { padding: 9px 2px 8px; min-width: 0; }
   .bot-tab-label { font-size: 9px; letter-spacing: 0.04em; white-space: nowrap; }
 }
+.owed { color: #FF8A8A !important; }  /* money owed; not used once it's zero */
 .debt-small { font-size: 12px; color: var(--text-secondary); }
 .debt-total { font-size: 34px; font-weight: 700; line-height: 1.1; margin: 2px 0 10px; }
 .debt-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.08); overflow: hidden; margin-bottom: 6px; }
@@ -668,20 +669,22 @@ html, body { scrollbar-width: none; -ms-overflow-style: none; }
 .cc { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.07); margin-top: 10px; }
 .cc-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .cc-h .nw-del { min-width: 36px; min-height: 36px; font-size: 18px; }
-.cc input {
+.cc input, .cc-pay input {
   width: 100%; min-width: 0; min-height: 42px; padding: 8px; font-family: inherit; font-size: 15px;
   color: var(--text-primary); background: #17171a; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px;
 }
 .cc-h input { flex: 1; min-height: 36px; padding: 6px 8px; font-weight: 600; background: none; border-color: transparent; margin-left: -8px; }
-.cc input:focus { outline: none; border-color: #6BE3A4; }
+.cc input:focus, .cc-pay input:focus { outline: none; border-color: #6BE3A4; }
 .cc-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cc-nums label { font-size: 11.5px; color: var(--text-secondary); }
 .cc-nums input { margin-top: 3px; }
-.cc details { margin-top: 8px; font-size: 13px; }
-.cc summary { cursor: pointer; color: var(--text-secondary); padding: 6px 0; }
+.pay-box { margin-top: 8px; font-size: 13px; }
+.pay-box summary { cursor: pointer; color: var(--text-secondary); padding: 6px 0; }
 .cc-pay { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-bottom: 8px; }
 .cc-pay label { min-width: 0; font-size: 11.5px; color: var(--text-secondary); }
 .cc-pay input { margin-top: 3px; font-size: 14px; }
+.nw-loan + .nw-loan { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }
+.nw-loan .pay-box { margin: 0 0 6px; }
 .nw-subcard .cc-add { grid-template-columns: 1fr auto; }
 
 /* ===== Activity log ===== */
@@ -2305,7 +2308,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     const bal = debtBalance(d), paid = debtSum(d, 'pay'), all = cents(d.start + debtSum(d, 'add')), id = d.id;
     const entries = d.entries.map((e, n) => ({ e, n })).sort((a, b) => b.e.d.localeCompare(a.e.d) || b.n - a.n).map(x => x.e);
     return '<div class="debt-card" data-debt="' + escapeHtml(id) + '">'
-      + '<div class="debt-card-h"><span class="debt-card-name">' + escapeHtml(d.name) + '</span><span class="debt-card-amt">' + (bal ? fmtIn(d.ccy, bal) : '✓ Paid off') + '</span></div>'
+      + '<div class="debt-card-h"><span class="debt-card-name">' + escapeHtml(d.name) + '</span><span class="debt-card-amt' + (bal ? ' owed' : '') + '">' + (bal ? fmtIn(d.ccy, bal) : '✓ Paid off') + '</span></div>'
       + '<div class="debt-bar"><div style="width:' + (all ? paid / all * 100 : 0) + '%"></div></div>'
       + '<div class="debt-small">' + fmtIn(d.ccy, paid) + ' paid of ' + fmtIn(d.ccy, all) + '</div>'
       + (debtEditing === id
@@ -2332,7 +2335,20 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     debtEl('debtCcyNote').textContent = 'Saved in ' + ccy + ', the currency picked in Net Worth.';
     debtEl('debtEmpty').style.display = all.length ? 'none' : '';
     debtEl('nwDebtTotal').textContent = fmtIn(ccy, owed);
-    debtEl('nwDebtList').innerHTML = all.map(d => '<div class="nw-row"><span class="nw-name nw-name-edit" data-go>' + escapeHtml(d.name) + '</span><span class="nw-amt nw-amt-edit" data-go>' + fmtIn(d.ccy, debtBalance(d)) + '</span></div>').join('');
+    ['debtTotal', 'nwDebtTotal'].forEach(id => debtEl(id).classList.toggle('owed', owed > 0));
+    // Rebuilt only when loans are added or removed, so a payment being typed stays.
+    const box = debtEl('nwDebtList'), sig = all.map(d => d.id).join();
+    if (box.dataset.sig !== sig) {
+      box.dataset.sig = sig;
+      box.innerHTML = all.map(d => '<div class="nw-loan" data-loan="' + escapeHtml(d.id) + '"><div class="nw-row"><span class="nw-name nw-name-edit" data-go></span><span class="nw-amt nw-amt-edit" data-go></span></div>' + payBoxHtml() + '</div>').join('');
+    }
+    all.forEach((d, n) => {
+      const el = box.children[n], bal = debtBalance(d);
+      el.querySelector('.nw-name').textContent = d.name;
+      el.querySelector('.nw-amt').classList.toggle('owed', bal > 0);
+      el.querySelector('.nw-amt').textContent = bal ? fmtIn(d.ccy, bal) : '✓ Paid off';
+      el.querySelector('[data-hist]').innerHTML = payHistoryHtml(d.ccy, d.entries);
+    });
     // A redraw (cloud sync, exchange rates) keeps whatever is being typed.
     const list = debtEl('debtList'), drafts = {}, open = [];
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.k : null;
@@ -2392,7 +2408,15 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     const b = e.target.closest('[data-debt]').querySelector('[data-do="save"],[data-do="saveedit"]');
     if (b) b.click();
   });
-  debtEl('nwDebtList').addEventListener('click', e => { if (e.target.closest('[data-go]')) setActiveTab('debt'); });
+  debtEl('nwDebtList').addEventListener('click', e => {
+    if (e.target.closest('[data-go]')) { setActiveTab('debt'); return; }
+    const pay = e.target.closest('[data-pay]'), undo = e.target.closest('[data-undo]'), loan = e.target.closest('[data-loan]');
+    if (pay) payDebt(loan.dataset.loan, pay.closest('.cc-pay'));
+    else if (undo) removeDebtEntry(loan.dataset.loan, undo.dataset.undo);
+  });
+  debtEl('nwDebtList').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.dataset.p) payDebt(e.target.closest('[data-loan]').dataset.loan, e.target.closest('.cc-pay'));
+  });
   debtEl('debtPlot').addEventListener('click', e => {
     const b = e.target.closest('[data-m]');
     if (!b) return;
@@ -2419,6 +2443,29 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   const CARD_FIELDS = [['debt', 'Overall debt'], ['owing', 'Current owing'], ['spend', 'Current spending']];
   function getCards() { const a = storeGet(CARD_KEY); return Array.isArray(a) ? a : []; }
   function cardEntries(c) { return Array.isArray(c.entries) ? c.entries : []; }
+  // "Record a payment" with its history, used for cards and for loans.
+  function payBoxHtml() {
+    return '<details class="pay-box"><summary>Record a payment</summary><div class="cc-pay"><label>Amount<input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" data-p="amt"></label>'
+      + '<label>Date<input type="date" data-p="day" max="' + localDay() + '" value="' + localDay() + '"></label><button class="debt-btn main" type="button" data-pay>Pay</button></div><div data-hist></div></details>';
+  }
+  function payHistoryHtml(ccy, entries) {
+    return entries.map((e, n) => ({ e, n })).filter(x => x.e.type === 'pay').sort((a, b) => b.e.d.localeCompare(a.e.d) || b.n - a.n)
+      .map(({ e }) => '<div class="debt-entry"><span>−' + fmtIn(ccy, e.amt) + '</span><span>' + debtDate(e.d) + '</span>'
+        + '<button class="nw-del" type="button" data-undo="' + escapeHtml(e.id) + '" aria-label="Remove this payment">×</button></div>').join('');
+  }
+  function payDebt(id, box) {
+    const amtEl = box.querySelector('[data-p="amt"]'), day = box.querySelector('[data-p="day"]').value;
+    const amt = cents(parseFloat(amtEl.value));
+    changeDebt(id, d => {
+      const bal = debtBalance(d);
+      if (!(amt > 0)) { alert('Enter how much you paid.'); return false; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > localDay()) { alert('Pick a date up to today.'); return false; }
+      if (amt > bal) { alert('That is more than the ' + fmtIn(d.ccy, bal) + ' left on this debt.'); return false; }
+      d.entries.push({ id: debtId(), d: day, type: 'pay', amt });
+      logActivity('debt', d.name, debtToCHF(d, amt), 'pay');
+      amtEl.value = '';
+    });
+  }
   function payCard(id, box) {
     const amtEl = box.querySelector('[data-p="amt"]'), day = box.querySelector('[data-p="day"]').value;
     const amt = cents(parseFloat(amtEl.value)), all = getCards(), c = all.find(x => x.id === id);
@@ -2469,19 +2516,17 @@ input[type="date"]::-webkit-calendar-picker-indicator {
         + '<input type="text" maxlength="60" data-f="name" aria-label="Card name"><button class="nw-del" type="button" aria-label="Remove this card">×</button></div>'
         + '<div class="cc-nums">' + CARD_FIELDS.map(f => '<label>' + f[1] + '<input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" data-f="' + f[0] + '"></label>').join('') + '</div>'
         + (c.ccy !== ccy ? '<div class="debt-small" style="margin-top:6px">In ' + escapeHtml(c.ccy) + '</div>' : '')
-        + '<details><summary>Record a payment</summary><div class="cc-pay"><label>Amount<input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" data-p="amt"></label>'
-        + '<label>Date<input type="date" data-p="day" max="' + localDay() + '" value="' + localDay() + '"></label><button class="debt-btn main" type="button" data-pay>Pay</button></div><div data-hist></div></details></div>').join('');
+        + payBoxHtml() + '</div>').join('');
     }
     all.forEach(c => {
-      const pays = cardEntries(c).map((e, n) => ({ e, n })).sort((a, b) => b.e.d.localeCompare(a.e.d) || b.n - a.n);
-      list.querySelector('[data-card="' + c.id + '"] [data-hist]').innerHTML = pays.map(({ e }) => '<div class="debt-entry"><span>−' + fmtIn(c.ccy, e.amt) + '</span><span>' + debtDate(e.d) + '</span>'
-        + '<button class="nw-del" type="button" data-undo="' + escapeHtml(e.id) + '" aria-label="Remove this payment">×</button></div>').join('');
+      list.querySelector('[data-card="' + c.id + '"] [data-hist]').innerHTML = payHistoryHtml(c.ccy, cardEntries(c));
     });
     all.forEach(c => list.querySelectorAll('[data-card="' + c.id + '"] [data-f]').forEach(e => {
       if (e !== document.activeElement) e.value = e.dataset.f === 'name' ? c.name : c[e.dataset.f] || '';
     }));
     const sum = f => fmtIn(ccy, all.reduce((s, c) => s + debtToDisplay(c, c[f]), 0));
     debtEl('cardTotal').textContent = sum('debt');
+    debtEl('cardTotal').classList.toggle('owed', all.some(c => c.debt > 0));
     debtEl('cardSummary').textContent = all.length ? 'Owing now ' + sum('owing') + ' · Spending ' + sum('spend') : '';
   }
   debtEl('cardList').addEventListener('change', e => {
@@ -2614,8 +2659,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   // ============================================================
   const NW_SLICE_META = {
     bank:   { name: 'Bank',     color: '#7DD3FC' },
-    card:   { name: 'Credit card', color: '#6EE7B7' },
-    debt:   { name: 'Debt',     color: '#FF9F6B' },
+    card:   { name: 'Credit card', color: '#FF8A8A' },
+    debt:   { name: 'Debt',     color: '#FF8A8A' },
     other:  { name: 'Other',    color: '#B794F4' },
     subs:   { name: 'Subs/yr',  color: '#FF8A8A' }
   };

@@ -22,6 +22,8 @@
   --kcal: #F36F4F;
   --protein: #6BE3A4;
   --carbs: #FFCD79;
+  --fat: #B79CF5;
+  --fibre: #7DD3FC;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -159,6 +161,8 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-nu
 th, td { padding: 8px 0; text-align: right; border-top: 1px solid var(--border-soft); }
 thead th { border-top: 0; font-size: 11px; font-weight: 600; color: var(--text-tertiary); }
 th:first-child { text-align: left; font-weight: 500; }
+th, td { padding-left: 6px; }
+th:first-child { padding-left: 0; }
 tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
 @media (max-width: 480px) {
   main { padding-top: 20px; padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
@@ -182,6 +186,8 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
         <label>Calories (kcal)<input id="tKcal" type="number" inputmode="decimal" min="1" step="any"></label>
         <label>Protein (g)<input id="tProtein" type="number" inputmode="decimal" min="1" step="any"></label>
         <label>Carbs (g)<input id="tCarbs" type="number" inputmode="decimal" min="1" step="any"></label>
+        <label>Fat (g)<input id="tFat" type="number" inputmode="decimal" min="1" step="any"></label>
+        <label>Fibre (g)<input id="tFibre" type="number" inputmode="decimal" min="1" step="any"></label>
       </div>
       <p class="error" id="targetError" role="alert" hidden></p>
       <div class="actions">
@@ -224,6 +230,8 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
         <label>Calories (kcal)<input id="fKcal" type="number" inputmode="decimal" min="0" step="any"></label>
         <label>Protein (g)<input id="fProtein" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
         <label>Carbs (g)<input id="fCarbs" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+        <label>Fat (g)<input id="fFat" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+        <label>Fibre (g)<input id="fFibre" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
       </div>
       <p class="error" id="foodError" role="alert" hidden></p>
       <div class="actions">
@@ -255,6 +263,8 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
         <label>Calories (kcal)<input id="mKcal" type="number" inputmode="decimal" min="0" step="any"></label>
         <label>Protein (g)<input id="mProtein" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
         <label>Carbs (g)<input id="mCarbs" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+        <label>Fat (g)<input id="mFat" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+        <label>Fibre (g)<input id="mFibre" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
       </div>
       <label>Barcode (optional)<input id="mCode" type="text" inputmode="numeric" maxlength="14" autocomplete="off"></label>
       <p class="error" id="myError" role="alert" hidden style="margin-top:10px"></p>
@@ -268,10 +278,11 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   <section class="card">
     <h2 class="eyebrow">7 days</h2>
     <table>
-      <thead><tr><th scope="col">Day</th><th scope="col">kcal</th><th scope="col">Protein</th><th scope="col">Carbs</th></tr></thead>
+      <thead><tr><th scope="col">Day</th><th scope="col">kcal</th><th scope="col">Protein</th><th scope="col">Carbs</th><th scope="col">Fat</th><th scope="col">Fibre</th></tr></thead>
       <tbody id="weekBody"></tbody>
       <tfoot id="weekFoot"></tfoot>
     </table>
+    <p class="credit">Protein, carbs, fat and fibre are in grams.</p>
   </section>
 </main>
 
@@ -284,17 +295,25 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
 <script>
 (function () {
   'use strict';
-  // Storage: cal:log:YYYY-MM-DD = [{ id, name, kcal, protein, carbs, portion? }]
-  //          cal:food:<id>      = { id, name, qty, unit, kcal, protein, carbs, barcode? }
+  // Storage: cal:log:YYYY-MM-DD = [{ id, name, kcal, protein, carbs, fat, fibre, portion? }]
+  //          cal:food:<id>      = { id, name, qty, unit, kcal, protein, carbs, fat, fibre, barcode? }
   //                               (one key per food, so edits on two devices merge)
-  //          cal:targets        = { kcal, protein, carbs }
+  //          cal:targets        = { kcal, protein, carbs, fat, fibre }
+  // Entries saved before fat and fibre were added lack them; they count as 0.
   const LOG = 'cal:log:', TARGETS = 'cal:targets';
-  const DEFAULT_TARGETS = { kcal: 2000, protein: 50, carbs: 260 };
+  const DEFAULT_TARGETS = { kcal: 2000, protein: 50, carbs: 260, fat: 70, fibre: 30 };
   const METRICS = [
     { key: 'kcal',    name: 'Calories', unit: 'kcal', color: 'var(--kcal)' },
     { key: 'protein', name: 'Protein',  unit: 'g',    color: 'var(--protein)' },
-    { key: 'carbs',   name: 'Carbs',    unit: 'g',    color: 'var(--carbs)' }
+    { key: 'carbs',   name: 'Carbs',    unit: 'g',    color: 'var(--carbs)' },
+    { key: 'fat',     name: 'Fat',      unit: 'g',    color: 'var(--fat)' },
+    { key: 'fibre',   name: 'Fibre',    unit: 'g',    color: 'var(--fibre)' }
   ];
+  const MACROS = METRICS.slice(1).map((m) => m.key);
+  // Input ids are a form prefix plus the key: fProtein, mFat, tFibre...
+  const field = (prefix, key) => prefix + key[0].toUpperCase() + key.slice(1);
+  // { protein: fn('protein'), carbs: fn('carbs'), ... }
+  const eachMacro = (fn) => { const o = {}; MACROS.forEach((k) => { o[k] = fn(k); }); return o; };
   const $ = (id) => document.getElementById(id);
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   function write(k, v) {
@@ -329,7 +348,8 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     return out;
   }
   function totals(list) {
-    const t = { kcal: 0, protein: 0, carbs: 0 };
+    const t = {};
+    METRICS.forEach((m) => { t[m.key] = 0; });
     list.forEach((e) => METRICS.forEach((m) => { t[m.key] += num(e[m.key]); }));
     return t;
   }
@@ -363,7 +383,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     $('entries').innerHTML = log.length ? log.map((e) =>
       '<div class="entry"><button class="entry-main" type="button" data-edit="' + esc(e.id) + '">' +
       '<span class="entry-name">' + esc(e.name || 'Food') + '</span>' +
-      '<span class="entry-meta">' + (e.portion ? esc(e.portion) + ' · ' : '') + fmt(num(e.kcal)) + ' kcal · ' + fmt(num(e.protein)) + ' g protein · ' + fmt(num(e.carbs)) + ' g carbs</span></button>' +
+      '<span class="entry-meta">' + (e.portion ? esc(e.portion) + ' · ' : '') + macroText(e) + '</span></button>' +
       '<button class="entry-del" type="button" data-del="' + esc(e.id) + '" aria-label="Delete ' + esc(e.name || 'food') + '">×</button></div>'
     ).join('') : '<p class="empty">Nothing logged yet. Add your first food above.</p>';
     renderFoods();
@@ -376,9 +396,9 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     const days = [];
     for (let i = 0; i < 7; i++) days.push(shift(today(), -i));
     const rows = days.map((k) => ({ k, n: getLog(k).length, t: totals(getLog(k)) }));
-    const cells = (t) => METRICS.map((m) => '<td>' + fmt(t[m.key]) + (m.key === 'kcal' ? '' : ' g') + '</td>').join('');
+    const cells = (t) => METRICS.map((m) => '<td>' + fmt(t[m.key]) + '</td>').join('');
     $('weekBody').innerHTML = rows.map((r) => '<tr><th scope="row">' + label(r.k) + '</th>' +
-      (r.n ? cells(r.t) : '<td>–</td><td>–</td><td>–</td>') + '</tr>').join('');
+      (r.n ? cells(r.t) : METRICS.map(() => '<td>–</td>').join('')) + '</tr>').join('');
     const used = rows.filter((r) => r.n);
     const avg = {};
     METRICS.forEach((m) => { avg[m.key] = used.reduce((s, r) => s + r.t[m.key], 0) / (used.length || 1); });
@@ -401,19 +421,21 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     $('formTitle').textContent = 'Add manually'; $('saveFood').textContent = 'Add food';
     $('cancelEdit').hidden = true;
   }
+  const BAD_MACRO = 'Protein, carbs, fat and fibre must be numbers, 0 or more.';
   const newId = () => 'c' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   function add(e) {
-    const item = { id: newId(), name: e.name, kcal: num(e.kcal), protein: num(e.protein), carbs: num(e.carbs) };
+    const item = Object.assign({ id: newId(), name: e.name, kcal: num(e.kcal) }, eachMacro((k) => num(e[k])));
     if (e.portion) item.portion = e.portion;
     write(LOG + day(), getLog(day()).concat(item));
   }
 
   $('foodForm').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const e = { name: $('fName').value.trim(), kcal: amount('fKcal', null), protein: amount('fProtein', 0), carbs: amount('fCarbs', 0) };
+    const e = Object.assign({ name: $('fName').value.trim(), kcal: amount('fKcal', null) }, eachMacro((k) => amount(field('f', k), 0)));
     if (!e.name) { showError('foodError', 'Enter a food name.'); $('fName').focus(); return; }
     if (e.kcal === null) { showError('foodError', 'Enter the calories as a number, 0 or more.'); $('fKcal').focus(); return; }
-    if (e.protein === null || e.carbs === null) { showError('foodError', 'Protein and carbs must be numbers, 0 or more.'); return; }
+    const bad = MACROS.find((k) => e[k] === null);
+    if (bad) { showError('foodError', BAD_MACRO); $(field('f', bad)).focus(); return; }
     if (editing) {
       const list = getLog(editing.day), i = list.findIndex((x) => x.id === editing.id);
       if (i >= 0) { list[i] = Object.assign({}, list[i], e); write(LOG + editing.day, list); }
@@ -440,7 +462,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
       if (!e) return;
       resetForm(); editing = { day: day(), id: e.id };
       $('fName').value = e.name || ''; $('fKcal').value = num(e.kcal);
-      $('fProtein').value = num(e.protein); $('fCarbs').value = num(e.carbs);
+      MACROS.forEach((k) => { $(field('f', k)).value = num(e[k]); });
       $('formTitle').textContent = 'Edit food'; $('saveFood').textContent = 'Save changes';
       $('cancelEdit').hidden = false;
       render();
@@ -462,7 +484,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
   const unitText = (n, unit) => fmt(n) + ' ' + (unit === 'serving' && n !== 1 ? 'servings' : unit);
-  const macroText = (f) => fmt(num(f.kcal)) + ' kcal · ' + fmt(num(f.protein)) + ' g protein · ' + fmt(num(f.carbs)) + ' g carbs';
+  const macroText = (f) => fmt(num(f.kcal)) + ' kcal' + MACROS.map((k) => ' · ' + fmt(num(f[k])) + ' g ' + k).join('');
   const sameCode = (a, b) => !!a && !!b && String(a).replace(/^0+/, '') === String(b).replace(/^0+/, '');
 
   function renderFoods() {
@@ -475,7 +497,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     ).join('') : '<p class="empty">Foods you save show up here, ready to log.</p>';
   }
   function saveFood(f, id) {
-    const food = { id: id || newId(), name: f.name, qty: f.qty, unit: f.unit, kcal: num(f.kcal), protein: num(f.protein), carbs: num(f.carbs) };
+    const food = Object.assign({ id: id || newId(), name: f.name, qty: f.qty, unit: f.unit, kcal: num(f.kcal) }, eachMacro((k) => num(f[k])));
     if (f.barcode) food.barcode = String(f.barcode);
     write(FOOD + food.id, food);
     return food;
@@ -483,8 +505,9 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   function openMyForm(f, note, id) {
     myEditing = id || null;
     $('mName').value = f.name || ''; $('mQty').value = f.qty || 100; $('mUnit').value = f.unit || 'g';
-    $('mKcal').value = f.kcal == null ? '' : f.kcal; $('mProtein').value = f.protein == null ? '' : f.protein;
-    $('mCarbs').value = f.carbs == null ? '' : f.carbs; $('mCode').value = f.barcode || '';
+    $('mKcal').value = f.kcal == null ? '' : f.kcal;
+    MACROS.forEach((k) => { $(field('m', k)).value = f[k] == null ? '' : f[k]; });
+    $('mCode').value = f.barcode || '';
     $('myTitle').textContent = id ? 'Edit food' : 'Create a food';
     $('myNote').textContent = note || (id ? 'Food you already logged keeps its old values.' : 'Enter the values from the label.');
     showError('myError', ''); $('myForm').hidden = false; $('newFood').hidden = true;
@@ -500,13 +523,14 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   });
   $('myForm').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const f = { name: $('mName').value.trim(), qty: amount('mQty', null), unit: $('mUnit').value,
-      kcal: amount('mKcal', null), protein: amount('mProtein', 0), carbs: amount('mCarbs', 0), barcode: $('mCode').value.replace(/\s/g, '') };
+    const f = Object.assign({ name: $('mName').value.trim(), qty: amount('mQty', null), unit: $('mUnit').value,
+      kcal: amount('mKcal', null), barcode: $('mCode').value.replace(/\s/g, '') }, eachMacro((k) => amount(field('m', k), 0)));
     const fail = (msg, id) => { showError('myError', msg); $(id).focus(); };
     if (!f.name) return fail('Enter a name.', 'mName');
     if (!f.qty) return fail('Enter the amount the values are for, such as 100.', 'mQty');
     if (f.kcal === null) return fail('Enter the calories as a number, 0 or more.', 'mKcal');
-    if (f.protein === null || f.carbs === null) return fail('Protein and carbs must be numbers, 0 or more.', 'mProtein');
+    const bad = MACROS.find((k) => f[k] === null);
+    if (bad) return fail(BAD_MACRO, field('m', bad));
     if (f.barcode && !/^\d{8,14}$/.test(f.barcode)) return fail('A barcode is 8 to 14 digits.', 'mCode');
     const clash = f.barcode && getFoods().find((x) => x.id !== myEditing && sameCode(x.barcode, f.barcode));
     if (clash) return fail('"' + clash.name + '" already uses this barcode.', 'mCode');
@@ -542,7 +566,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     $('pSave').hidden = !!f.id;
     const missing = f.missing || [];
     $('pWarn').hidden = !missing.length;
-    $('pWarn').textContent = missing.length ? 'The database has no ' + missing.join(' or ') + ' value for this food, so it counts as 0.' : '';
+    $('pWarn').textContent = missing.length ? 'The database has no ' + missing.join(', ').replace(/, ([^,]*)$/, ' or $1') + ' value for this food, so it counts as 0.' : '';
     showError('portionError', ''); $('portion').hidden = false; preview();
     $('portion').scrollIntoView({ block: 'center' }); $('pAmount').focus({ preventScroll: true }); $('pAmount').select();
   }
@@ -551,7 +575,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     const n = amount('pAmount', null);
     if (!current || !n) return null;
     const x = n / num(current.qty), round = (v) => Math.round(num(v) * x * 10) / 10;
-    return { name: current.name, portion: unitText(n, current.unit), kcal: round(current.kcal), protein: round(current.protein), carbs: round(current.carbs) };
+    return Object.assign({ name: current.name, portion: unitText(n, current.unit), kcal: round(current.kcal) }, eachMacro((k) => round(current[k])));
   }
   function preview() { const p = portion(); $('pPreview').textContent = p ? macroText(p) : 'Enter an amount above 0.'; }
   $('pAmount').addEventListener('input', preview);
@@ -588,16 +612,17 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
       const kj = per100('energy-kj') === null ? per100('energy') : per100('energy-kj');
       if (kj !== null) kcal = kj / 4.184;
     }
-    const protein = per100('proteins'), carbs = per100('carbohydrates');
+    const DB_KEYS = { protein: 'proteins', carbs: 'carbohydrates', fat: 'fat', fibre: 'fiber' };
+    const macros = eachMacro((k) => per100(DB_KEYS[k]));
     const brand = String((Array.isArray(p.brands) ? p.brands[0] : String(p.brands || '').split(',')[0]) || '').replace(/^\w\w:/, '').trim();
     const name = String(p.product_name || '').trim();
-    return {
+    return Object.assign({
       name: (name && brand && name.toLowerCase().indexOf(brand.toLowerCase()) < 0 ? name + ' (' + brand + ')' : name || brand).slice(0, 80),
       barcode: String(p.code || ''), qty: 100, unit: /\d\s*(ml|cl|dl|l|fl\.? ?oz)\b/i.test(p.quantity || '') ? 'ml' : 'g',
       serving: Number(p.serving_quantity) > 0 ? Number(p.serving_quantity) : 100,
-      kcal: kcal === null ? null : Math.round(kcal * 10) / 10, protein, carbs,
-      missing: [protein === null && 'protein', carbs === null && 'carbs'].filter(Boolean)
-    };
+      kcal: kcal === null ? null : Math.round(kcal * 10) / 10,
+      missing: MACROS.filter((k) => macros[k] === null)
+    }, macros);
   }
   const FIELDS = 'code,product_name,brands,quantity,serving_quantity,nutriments';
   async function getJson(url) {
@@ -637,7 +662,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
       const f = data && data.status !== 0 && data.product ? fromProduct(data.product) : null;
       if (f && f.name && f.kcal !== null) { f.barcode = code; choose(f); return; }
       setStatus('');
-      openMyForm({ name: f ? f.name : '', barcode: code, protein: f ? f.protein : null, carbs: f ? f.carbs : null },
+      openMyForm(Object.assign({ name: f ? f.name : '', barcode: code }, eachMacro((k) => (f ? f[k] : null))),
         (f ? 'The database has no calories for this product.' : 'That barcode isn\'t in the database.') + ' Enter the values from the label and it will scan next time.');
     } catch (e) { if (id === request) setStatus(OFFLINE); }
   }
@@ -735,14 +760,15 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   function toggleTargets(open) { $('targetForm').hidden = !open; $('editTargets').hidden = open; showError('targetError', ''); }
   $('editTargets').addEventListener('click', () => {
     const t = getTargets();
-    $('tKcal').value = t.kcal; $('tProtein').value = t.protein; $('tCarbs').value = t.carbs;
+    METRICS.forEach((m) => { $(field('t', m.key)).value = t[m.key]; });
     toggleTargets(true);
   });
   $('cancelTargets').addEventListener('click', () => toggleTargets(false));
   $('targetForm').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const t = { kcal: amount('tKcal', null), protein: amount('tProtein', null), carbs: amount('tCarbs', null) };
-    if (!t.kcal || !t.protein || !t.carbs) { showError('targetError', 'Each target must be a number above 0.'); return; }
+    const t = {};
+    METRICS.forEach((m) => { t[m.key] = amount(field('t', m.key), null); });
+    if (METRICS.some((m) => !t[m.key])) { showError('targetError', 'Each target must be a number above 0.'); return; }
     write(TARGETS, t); toggleTargets(false); render();
   });
 

@@ -1809,20 +1809,21 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     <span class="section-title-text">DEBT</span>
   </div>
   <div class="debt-hero">
-    <div class="debt-small">Owed on loans &amp; debts</div>
+    <div class="debt-filters"><select id="debtChartWhich" aria-label="Debt or card shown in the total and graph"></select></div>
+    <div class="debt-small" id="debtTotalLabel">Total owed</div>
     <div class="debt-total" id="debtTotal">0</div>
+    <div class="debt-small" id="debtSplit" style="margin:-4px 0 10px"></div>
     <div class="debt-bar"><div id="debtBar"></div></div>
     <div class="debt-small" id="debtPaid"></div>
   </div>
 
   <div class="nw-chart-wrap debt-chart">
     <div class="debt-filters">
-      <select id="debtChartWhich" aria-label="Debt shown in the graph"></select>
       <select id="debtChartMonths" aria-label="Months shown in the graph">
         <option value="6">6 months</option><option value="12">12 months</option><option value="24">24 months</option>
       </select>
     </div>
-    <div class="debt-chart-title">Payments made each month, including credit cards</div>
+    <div class="debt-chart-title">Payments made each month</div>
     <div class="debt-readout" id="debtReadout" role="status"></div>
     <div class="debt-plot" id="debtPlot"></div>
   </div>
@@ -2327,15 +2328,11 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   }
   function renderDebts() {
     const all = getDebts(), ccy = debtDisplayCcy();
-    const sum = f => all.reduce((s, d) => s + debtToDisplay(d, f(d)), 0);
-    const owed = sum(debtBalance), paid = sum(d => debtSum(d, 'pay')), ever = sum(d => d.start + debtSum(d, 'add'));
-    debtEl('debtTotal').textContent = fmtIn(ccy, owed);
-    debtEl('debtBar').style.width = (ever ? paid / ever * 100 : 0) + '%';
-    debtEl('debtPaid').textContent = ever ? fmtIn(ccy, paid) + ' paid of ' + fmtIn(ccy, ever) + ' (' + Math.floor(paid / ever * 100) + '%)' : '';
+    const owed = all.reduce((s, d) => s + debtToDisplay(d, debtBalance(d)), 0);
     debtEl('debtCcyNote').textContent = 'Saved in ' + ccy + ', the currency picked in Net Worth.';
     debtEl('debtEmpty').style.display = all.length ? 'none' : '';
     debtEl('nwDebtTotal').textContent = fmtIn(ccy, owed);
-    ['debtTotal', 'nwDebtTotal'].forEach(id => debtEl(id).classList.toggle('owed', owed > 0));
+    debtEl('nwDebtTotal').classList.toggle('owed', owed > 0);
     // Rebuilt only when loans are added or removed, so a payment being typed stays.
     const box = debtEl('nwDebtList'), sig = all.map(d => d.id).join();
     if (box.dataset.sig !== sig) {
@@ -2364,12 +2361,26 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     const p = Math.pow(10, Math.floor(Math.log10(n)));
     return [1, 2, 4, 5, 10].find(x => x * p >= n) * p;
   }
+  // The total at the top of the tab, for whatever the dropdown has selected.
+  function renderDebtTotal(debts, cards, pick) {
+    const ccy = debtDisplayCcy(), sum = (list, f) => list.reduce((s, d) => s + debtToDisplay(d, f(d)), 0);
+    const loans = debts.filter(d => !pick || d.id === pick), cc = cards.filter(c => !pick || c.id === pick);
+    const owedLoans = sum(loans, debtBalance), owedCards = sum(cc, c => c.debt), owed = owedLoans + owedCards;
+    const paid = sum(loans.concat(cc), d => debtSum(d, 'pay')), ever = owed + paid, one = pick && loans.concat(cc)[0];
+    debtEl('debtTotalLabel').textContent = one ? 'Owed on ' + one.name : 'Total owed';
+    debtEl('debtTotal').textContent = fmtIn(ccy, owed);
+    debtEl('debtTotal').classList.toggle('owed', owed > 0);
+    debtEl('debtSplit').textContent = !pick && loans.length && cc.length ? 'Loans & debts ' + fmtIn(ccy, owedLoans) + ' · Credit cards ' + fmtIn(ccy, owedCards) : '';
+    debtEl('debtBar').style.width = (ever ? paid / ever * 100 : 0) + '%';
+    debtEl('debtPaid').textContent = ever ? fmtIn(ccy, paid) + ' paid of ' + fmtIn(ccy, ever) + ' (' + Math.floor(paid / ever * 100) + '%)' : '';
+  }
   function renderDebtChart(debts) {
     const cards = getCards().map(c => Object.assign({}, c, { entries: cardEntries(c) })), all = debts.concat(cards);
     const which = debtEl('debtChartWhich'), keep = which.value, ccy = debtDisplayCcy();
     which.innerHTML = '<option value="">All debts &amp; cards</option>' + [['Loans &amp; debts', debts], ['Credit cards', cards]].map(([label, list]) => list.length
       ? '<optgroup label="' + label + '">' + list.map(d => '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(d.name) + '</option>').join('') + '</optgroup>' : '').join('');
     which.value = all.some(d => d.id === keep) ? keep : '';
+    renderDebtTotal(debts, cards, which.value);
     const now = new Date(), months = [], count = +debtEl('debtChartMonths').value;
     for (let i = count - 1; i >= 0; i--) {
       const m = new Date(now.getFullYear(), now.getMonth() - i, 1);

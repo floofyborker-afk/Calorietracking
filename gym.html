@@ -1776,6 +1776,14 @@ img, video, canvas, svg { max-width: 100%; }
     s.units = s.units || CONFIG.units || 'kg';
     s.gyms  = (Array.isArray(s.gyms)  && s.gyms.length)  ? s.gyms  : CONFIG.gyms.slice();
     s.days  = (Array.isArray(s.days)  && s.days.length)  ? s.days  : CONFIG.days.slice();
+    // Offer Upper and Lower once; if you remove them in Settings they stay gone.
+    if (!s.upperLowerAdded) {
+      s.days = s.days.slice();
+      [['upper', 'Upper'], ['lower', 'Lower']].forEach(([id, name]) => {
+        if (!s.days.some(d => d.id === id || String(d.name).toLowerCase() === id)) s.days.push({ id, name });
+      });
+      s.upperLowerAdded = true;
+    }
     s.exercises = Array.isArray(s.exercises) ? s.exercises : buildDefaultExercises();
     s.logs = (s.logs && typeof s.logs === 'object') ? s.logs : {};
     s.filterGym = s.filterGym || s.gyms[0].id;
@@ -1822,9 +1830,20 @@ img, video, canvas, svg { max-width: 100%; }
   function dayName(id) { const d = state.days.find(x => x.id === id); return d ? d.name : id; }
   function estimate1RM(w, r) { if (r < 2) return w; return w * (1 + r / 30); }
   function roundToStep(v, s) { return Math.round(v / s) * s; }
+  // Upper also covers push/pull style days, and Lower covers leg days, so
+  // exercises don't have to be filed twice.
+  const DAY_GROUPS = [
+    [/^upper\b/i, /\b(push|pull|chest|back|shoulders?|arms?)\b/i],
+    [/^lower\b/i, /\b(legs?|glutes?|quads?|hamstrings?|calves)\b/i]
+  ];
+  function exerciseFitsDay(e, dayId) {
+    if (e.day === dayId) return true;
+    const group = DAY_GROUPS.find(g => g[0].test(dayName(dayId)));
+    return !!group && group[1].test(dayName(e.day));
+  }
   function getFiltered() {
     return state.exercises.filter(e =>
-      (e.gym === state.filterGym || e.gym === 'both') && e.day === state.filterDay);
+      (e.gym === state.filterGym || e.gym === 'both') && exerciseFitsDay(e, state.filterDay));
   }
   function getCurrentEx() {
     const f = getFiltered();
@@ -2398,7 +2417,7 @@ img, video, canvas, svg { max-width: 100%; }
     // Exercises filed under this split first.
     const match = state.days.find(d => d.name.toLowerCase() === split.toLowerCase());
     const exOpt = e => opt(e.id, e.name + (e.gym === 'both' ? '' : ' (' + gymName(e.gym) + ')'));
-    const mine = state.exercises.filter(e => match && e.day === match.id);
+    const mine = state.exercises.filter(e => match && exerciseFitsDay(e, match.id));
     const rest = state.exercises.filter(e => mine.indexOf(e) < 0);
     const group = (label, list) => list.length ? '<optgroup label="' + escape(label) + '">' + list.map(exOpt).join('') + '</optgroup>' : '';
     const byDay = logsByDay();
@@ -2452,10 +2471,10 @@ img, video, canvas, svg { max-width: 100%; }
       setPlan(dk, p); renderPlan(); return;
     }
     if (act === 'copy') {
-      const items = workoutItems(pick('past'));
+      const from = pick('past'), items = workoutItems(from);
       if (!items.length) return;
       if (p.items.length && !confirm('Replace the exercises already planned for this day?')) return;
-      setPlan(dk, { split: splitOfItems(items) || p.split, items });
+      setPlan(dk, { split: getPlan(from).split || splitOfItems(items) || p.split, items });
       renderAll(); planMsg('Workout copied.'); return;
     }
     if (act === 'log') {
@@ -2493,7 +2512,7 @@ img, video, canvas, svg { max-width: 100%; }
       const logged = workoutItems(from);
       const items = logged.length ? logged : before.items.map(i => Object.assign(i, { id: uid() }));
       if (!items.length) return;
-      setPlan(dk, { split: (logged.length && splitOfItems(logged)) || splitForDay(from), items });
+      setPlan(dk, { split: before.split || (logged.length && splitOfItems(logged)) || splitForDay(from), items });
       n++;
     });
     renderAll();

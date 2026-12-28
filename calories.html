@@ -115,6 +115,46 @@ input:focus { outline: none; border-color: rgba(255,255,255,0.45); }
 .entry-del:hover { color: #FF8A8A; }
 .empty { margin: 0; font-size: 13px; color: var(--text-tertiary); }
 
+.find { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.find label { flex: 1 1 200px; }
+.find .btn { min-height: 44px; }
+.status { margin: 12px 0 0; font-size: 13px; }
+.status:empty { display: none; }
+.result {
+  display: block; width: 100%; padding: 11px 0; text-align: left;
+  background: none; border: 0; border-top: 1px solid var(--border-soft); color: inherit;
+}
+#results { margin-top: 12px; }
+.tag { font-size: 11px; font-weight: 600; color: var(--protein); }
+.panel { margin-top: 14px; padding: 14px; border: 1px solid var(--border-strong); border-radius: 12px; }
+.panel h3 { margin: 0; font-size: 15px; color: var(--text-primary); overflow-wrap: anywhere; }
+.panel p { margin: 4px 0 10px; font-size: 13px; }
+.preview { font-family: var(--font-mono); color: var(--text-primary); }
+.warn { color: var(--carbs); }
+.actions { flex-wrap: wrap; }
+.credit { margin: 14px 0 0; font-size: 12px; color: var(--text-tertiary); }
+.credit a { color: inherit; }
+select {
+  display: block; width: 100%; margin-top: 4px; padding: 10px 11px;
+  border: 1px solid var(--border-strong); border-radius: 10px;
+  background: #141416; color: var(--text-primary); font-family: inherit; font-size: 16px;
+}
+.grid-2 { grid-template-columns: repeat(2, 1fr); }
+dialog {
+  width: min(520px, 100vw); max-width: 100vw; max-height: 100dvh; margin: auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  border: 1px solid var(--border-strong); border-radius: 16px;
+  background: #0F0F11; color: var(--text-secondary);
+}
+dialog::backdrop { background: rgba(0,0,0,0.8); }
+.cam { position: relative; overflow: hidden; border-radius: 12px; background: #000; }
+.cam video { display: block; width: 100%; height: min(60dvh, 420px); object-fit: cover; }
+.cam::after {
+  content: ''; position: absolute; left: 10%; right: 10%; top: 50%; height: 2px;
+  background: var(--kcal); pointer-events: none;
+}
+dialog p { margin: 12px 0; font-size: 14px; }
+
 table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 0; text-align: right; border-top: 1px solid var(--border-soft); }
 thead th { border-top: 0; font-size: 11px; font-weight: 600; color: var(--text-tertiary); }
@@ -152,7 +192,32 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   </section>
 
   <section class="card">
-    <h2 class="eyebrow" id="formTitle">Add food</h2>
+    <h2 class="eyebrow">Find food</h2>
+    <form class="find" id="findForm" novalidate>
+      <label>Food name or barcode<input id="q" type="search" enterkeyhint="search" maxlength="80" placeholder="e.g. Greek yogurt" autocomplete="off"></label>
+      <button class="btn btn-main" type="submit">Search</button>
+      <button class="btn" id="scanBtn" type="button">Scan barcode</button>
+    </form>
+    <p class="status" id="findStatus" role="status"></p>
+    <form class="panel" id="portion" hidden novalidate>
+      <h3 id="pName"></h3>
+      <p id="pBasis"></p>
+      <label><span id="pAmountLabel">Amount</span><input id="pAmount" type="number" inputmode="decimal" min="0" step="any"></label>
+      <p class="preview" id="pPreview"></p>
+      <p class="warn" id="pWarn" hidden></p>
+      <p class="error" id="portionError" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn btn-main" type="submit">Add to log</button>
+        <button class="btn" id="pSave" type="button">Save to My foods</button>
+        <button class="btn" id="pCancel" type="button">Cancel</button>
+      </div>
+    </form>
+    <div id="results"></div>
+    <p class="credit">Searches use <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, a public database anyone can edit. Check values against the label.</p>
+  </section>
+
+  <section class="card">
+    <h2 class="eyebrow" id="formTitle">Add manually</h2>
     <form id="foodForm" novalidate>
       <label>Food<input id="fName" type="text" maxlength="80" placeholder="e.g. Chicken and rice" autocomplete="off"></label>
       <div class="grid">
@@ -175,6 +240,32 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   </section>
 
   <section class="card">
+    <h2 class="eyebrow">My foods</h2>
+    <div id="foods"></div>
+    <button class="btn" id="newFood" type="button" style="margin-top:14px">Create a food</button>
+    <form class="panel" id="myForm" hidden novalidate>
+      <h3 id="myTitle">Create a food</h3>
+      <p id="myNote">Enter the values from the label.</p>
+      <label>Name<input id="mName" type="text" maxlength="80" autocomplete="off"></label>
+      <div class="grid grid-2">
+        <label>Values are per<input id="mQty" type="number" inputmode="decimal" min="0" step="any"></label>
+        <label>Unit<select id="mUnit"><option value="g">g</option><option value="ml">ml</option><option value="serving">serving</option></select></label>
+      </div>
+      <div class="grid">
+        <label>Calories (kcal)<input id="mKcal" type="number" inputmode="decimal" min="0" step="any"></label>
+        <label>Protein (g)<input id="mProtein" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+        <label>Carbs (g)<input id="mCarbs" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+      </div>
+      <label>Barcode (optional)<input id="mCode" type="text" inputmode="numeric" maxlength="14" autocomplete="off"></label>
+      <p class="error" id="myError" role="alert" hidden style="margin-top:10px"></p>
+      <div class="actions" style="margin-top:12px">
+        <button class="btn btn-main" type="submit">Save food</button>
+        <button class="btn" id="myCancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
     <h2 class="eyebrow">7 days</h2>
     <table>
       <thead><tr><th scope="col">Day</th><th scope="col">kcal</th><th scope="col">Protein</th><th scope="col">Carbs</th></tr></thead>
@@ -184,10 +275,18 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   </section>
 </main>
 
+<dialog id="scanner" aria-label="Scan a barcode">
+  <div class="cam"><video id="scanVideo" playsinline muted></video></div>
+  <p id="scanStatus" role="status"></p>
+  <button class="btn" id="scanClose" type="button">Cancel</button>
+</dialog>
+
 <script>
 (function () {
   'use strict';
-  // Storage: cal:log:YYYY-MM-DD = [{ id, name, kcal, protein, carbs }]
+  // Storage: cal:log:YYYY-MM-DD = [{ id, name, kcal, protein, carbs, portion? }]
+  //          cal:food:<id>      = { id, name, qty, unit, kcal, protein, carbs, barcode? }
+  //                               (one key per food, so edits on two devices merge)
   //          cal:targets        = { kcal, protein, carbs }
   const LOG = 'cal:log:', TARGETS = 'cal:targets';
   const DEFAULT_TARGETS = { kcal: 2000, protein: 50, carbs: 260 };
@@ -264,9 +363,10 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     $('entries').innerHTML = log.length ? log.map((e) =>
       '<div class="entry"><button class="entry-main" type="button" data-edit="' + esc(e.id) + '">' +
       '<span class="entry-name">' + esc(e.name || 'Food') + '</span>' +
-      '<span class="entry-meta">' + fmt(num(e.kcal)) + ' kcal · ' + fmt(num(e.protein)) + ' g protein · ' + fmt(num(e.carbs)) + ' g carbs</span></button>' +
+      '<span class="entry-meta">' + (e.portion ? esc(e.portion) + ' · ' : '') + fmt(num(e.kcal)) + ' kcal · ' + fmt(num(e.protein)) + ' g protein · ' + fmt(num(e.carbs)) + ' g carbs</span></button>' +
       '<button class="entry-del" type="button" data-del="' + esc(e.id) + '" aria-label="Delete ' + esc(e.name || 'food') + '">×</button></div>'
     ).join('') : '<p class="empty">Nothing logged yet. Add your first food above.</p>';
+    renderFoods();
 
     recent = recentFoods();
     $('recent').innerHTML = recent.map((e, i) =>
@@ -298,12 +398,14 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   function resetForm() {
     editing = null;
     $('foodForm').reset(); showError('foodError', '');
-    $('formTitle').textContent = $('saveFood').textContent = 'Add food';
+    $('formTitle').textContent = 'Add manually'; $('saveFood').textContent = 'Add food';
     $('cancelEdit').hidden = true;
   }
   const newId = () => 'c' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   function add(e) {
-    write(LOG + day(), getLog(day()).concat({ id: newId(), name: e.name, kcal: num(e.kcal), protein: num(e.protein), carbs: num(e.carbs) }));
+    const item = { id: newId(), name: e.name, kcal: num(e.kcal), protein: num(e.protein), carbs: num(e.carbs) };
+    if (e.portion) item.portion = e.portion;
+    write(LOG + day(), getLog(day()).concat(item));
   }
 
   $('foodForm').addEventListener('submit', (ev) => {
@@ -345,6 +447,289 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
       $('formTitle').scrollIntoView({ block: 'center' }); $('fName').focus({ preventScroll: true });
     }
   });
+
+  // ---------- My foods ----------
+  const FOOD = 'cal:food:';
+  let myEditing = null; // id of the saved food being edited
+  function getFoods() {
+    const out = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.indexOf(FOOD) !== 0) continue;
+      const f = read(k);
+      if (f && f.name && num(f.qty)) out.push(Object.assign({}, f, { id: k.slice(FOOD.length) }));
+    }
+    return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+  const unitText = (n, unit) => fmt(n) + ' ' + (unit === 'serving' && n !== 1 ? 'servings' : unit);
+  const macroText = (f) => fmt(num(f.kcal)) + ' kcal · ' + fmt(num(f.protein)) + ' g protein · ' + fmt(num(f.carbs)) + ' g carbs';
+  const sameCode = (a, b) => !!a && !!b && String(a).replace(/^0+/, '') === String(b).replace(/^0+/, '');
+
+  function renderFoods() {
+    const foods = getFoods();
+    $('foods').innerHTML = foods.length ? foods.map((f) =>
+      '<div class="entry"><button class="entry-main" type="button" data-use="' + esc(f.id) + '">' +
+      '<span class="entry-name">' + esc(f.name) + '</span><span class="entry-meta">per ' + esc(unitText(num(f.qty), f.unit)) + ': ' + macroText(f) + '</span></button>' +
+      '<button class="btn" type="button" data-myedit="' + esc(f.id) + '" aria-label="Edit ' + esc(f.name) + '">Edit</button>' +
+      '<button class="entry-del" type="button" data-mydel="' + esc(f.id) + '" aria-label="Delete ' + esc(f.name) + '">×</button></div>'
+    ).join('') : '<p class="empty">Foods you save show up here, ready to log.</p>';
+  }
+  function saveFood(f, id) {
+    const food = { id: id || newId(), name: f.name, qty: f.qty, unit: f.unit, kcal: num(f.kcal), protein: num(f.protein), carbs: num(f.carbs) };
+    if (f.barcode) food.barcode = String(f.barcode);
+    write(FOOD + food.id, food);
+    return food;
+  }
+  function openMyForm(f, note, id) {
+    myEditing = id || null;
+    $('mName').value = f.name || ''; $('mQty').value = f.qty || 100; $('mUnit').value = f.unit || 'g';
+    $('mKcal').value = f.kcal == null ? '' : f.kcal; $('mProtein').value = f.protein == null ? '' : f.protein;
+    $('mCarbs').value = f.carbs == null ? '' : f.carbs; $('mCode').value = f.barcode || '';
+    $('myTitle').textContent = id ? 'Edit food' : 'Create a food';
+    $('myNote').textContent = note || (id ? 'Food you already logged keeps its old values.' : 'Enter the values from the label.');
+    showError('myError', ''); $('myForm').hidden = false; $('newFood').hidden = true;
+    $('myForm').scrollIntoView({ block: 'center' }); $('mName').focus({ preventScroll: true });
+  }
+  function closeMyForm() { myEditing = null; $('myForm').hidden = true; $('newFood').hidden = false; }
+  $('newFood').addEventListener('click', () => openMyForm({}));
+  $('myCancel').addEventListener('click', closeMyForm);
+  $('mUnit').addEventListener('change', () => {
+    // "per 100 servings" is never meant; swap the usual default with the unit.
+    if ($('mUnit').value === 'serving' && $('mQty').value === '100') $('mQty').value = 1;
+    else if ($('mUnit').value !== 'serving' && $('mQty').value === '1') $('mQty').value = 100;
+  });
+  $('myForm').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const f = { name: $('mName').value.trim(), qty: amount('mQty', null), unit: $('mUnit').value,
+      kcal: amount('mKcal', null), protein: amount('mProtein', 0), carbs: amount('mCarbs', 0), barcode: $('mCode').value.replace(/\s/g, '') };
+    const fail = (msg, id) => { showError('myError', msg); $(id).focus(); };
+    if (!f.name) return fail('Enter a name.', 'mName');
+    if (!f.qty) return fail('Enter the amount the values are for, such as 100.', 'mQty');
+    if (f.kcal === null) return fail('Enter the calories as a number, 0 or more.', 'mKcal');
+    if (f.protein === null || f.carbs === null) return fail('Protein and carbs must be numbers, 0 or more.', 'mProtein');
+    if (f.barcode && !/^\d{8,14}$/.test(f.barcode)) return fail('A barcode is 8 to 14 digits.', 'mCode');
+    const clash = f.barcode && getFoods().find((x) => x.id !== myEditing && sameCode(x.barcode, f.barcode));
+    if (clash) return fail('"' + clash.name + '" already uses this barcode.', 'mCode');
+    const isNew = !myEditing, food = saveFood(f, myEditing);
+    closeMyForm(); render();
+    if (isNew) choose(food); // most likely about to be eaten
+    else if (current && current.id === food.id) closePortion();
+  });
+  $('foods').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const id = b.dataset.use || b.dataset.myedit || b.dataset.mydel, f = getFoods().find((x) => x.id === id);
+    if (!f) return;
+    if (b.dataset.use) choose(f);
+    else if (b.dataset.myedit) openMyForm(f, '', f.id);
+    else if (confirm('Delete "' + f.name + '" from My foods? Your food log stays the same.')) {
+      localStorage.removeItem(FOOD + id);
+      if (myEditing === id) closeMyForm();
+      if (current && current.id === id) closePortion();
+      render();
+    }
+  });
+
+  // ---------- portion: how much of the chosen food ----------
+  let current = null;
+  function setStatus(msg) { $('findStatus').textContent = msg; }
+  function choose(f) {
+    current = f; hits = []; renderHits(); setStatus('');
+    $('pName').textContent = f.name;
+    $('pBasis').textContent = 'Per ' + unitText(num(f.qty), f.unit) + ': ' + macroText(f);
+    $('pAmountLabel').textContent = f.unit === 'serving' ? 'Servings' : 'Amount (' + f.unit + ')';
+    $('pAmount').value = f.serving || f.qty;
+    $('pSave').hidden = !!f.id;
+    const missing = f.missing || [];
+    $('pWarn').hidden = !missing.length;
+    $('pWarn').textContent = missing.length ? 'The database has no ' + missing.join(' or ') + ' value for this food, so it counts as 0.' : '';
+    showError('portionError', ''); $('portion').hidden = false; preview();
+    $('portion').scrollIntoView({ block: 'center' }); $('pAmount').focus({ preventScroll: true }); $('pAmount').select();
+  }
+  function closePortion() { current = null; $('portion').hidden = true; }
+  function portion() {
+    const n = amount('pAmount', null);
+    if (!current || !n) return null;
+    const x = n / num(current.qty), round = (v) => Math.round(num(v) * x * 10) / 10;
+    return { name: current.name, portion: unitText(n, current.unit), kcal: round(current.kcal), protein: round(current.protein), carbs: round(current.carbs) };
+  }
+  function preview() { const p = portion(); $('pPreview').textContent = p ? macroText(p) : 'Enter an amount above 0.'; }
+  $('pAmount').addEventListener('input', preview);
+  $('pCancel').addEventListener('click', closePortion);
+  $('portion').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const p = portion();
+    if (!p) { showError('portionError', 'Enter an amount above 0.'); return; }
+    add(p); closePortion(); $('q').value = ''; render();
+    setStatus('Added ' + p.name + ' to ' + label(day(), true) + '.');
+  });
+  $('pSave').addEventListener('click', () => {
+    if (!current) return;
+    const serving = current.serving, f = saveFood(current);
+    current = Object.assign({}, f, { serving });
+    $('pSave').hidden = true; render(); setStatus('Saved to My foods.');
+  });
+
+  // ---------- Open Food Facts ----------
+  let hits = [], request = 0;
+  function renderHits() {
+    $('results').innerHTML = hits.map((f, i) =>
+      '<button class="result" type="button" data-hit="' + i + '"><span class="entry-name">' + esc(f.name) +
+      (f.id ? ' <span class="tag">My foods</span>' : '') + '</span><span class="entry-meta">per ' + esc(unitText(num(f.qty), f.unit)) + ': ' + macroText(f) + '</span></button>').join('');
+  }
+  $('results').addEventListener('click', (ev) => { const b = ev.target.closest('[data-hit]'); if (b) choose(hits[+b.dataset.hit]); });
+
+  // Turn a database product into a food; kcal is null when it isn't listed.
+  function fromProduct(p) {
+    const n = p.nutriments || {};
+    const per100 = (k) => { const v = n[k + '_100g']; return v == null || v === '' || !(Number(v) >= 0) ? null : Number(v); };
+    let kcal = per100('energy-kcal');
+    if (kcal === null) { // some labels only list kilojoules
+      const kj = per100('energy-kj') === null ? per100('energy') : per100('energy-kj');
+      if (kj !== null) kcal = kj / 4.184;
+    }
+    const protein = per100('proteins'), carbs = per100('carbohydrates');
+    const brand = String((Array.isArray(p.brands) ? p.brands[0] : String(p.brands || '').split(',')[0]) || '').replace(/^\w\w:/, '').trim();
+    const name = String(p.product_name || '').trim();
+    return {
+      name: (name && brand && name.toLowerCase().indexOf(brand.toLowerCase()) < 0 ? name + ' (' + brand + ')' : name || brand).slice(0, 80),
+      barcode: String(p.code || ''), qty: 100, unit: /\d\s*(ml|cl|dl|l|fl\.? ?oz)\b/i.test(p.quantity || '') ? 'ml' : 'g',
+      serving: Number(p.serving_quantity) > 0 ? Number(p.serving_quantity) : 100,
+      kcal: kcal === null ? null : Math.round(kcal * 10) / 10, protein, carbs,
+      missing: [protein === null && 'protein', carbs === null && 'carbs'].filter(Boolean)
+    };
+  }
+  const FIELDS = 'code,product_name,brands,quantity,serving_quantity,nutriments';
+  async function getJson(url) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch(url, { signal: ctl.signal, credentials: 'omit' });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally { clearTimeout(t); }
+  }
+  const OFFLINE = "Couldn't reach the food database. Check your connection and try again, or add the food manually.";
+  function myMatches(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? getFoods().filter((f) => words.every((w) => f.name.toLowerCase().indexOf(w) >= 0)) : [];
+  }
+  async function search(q) {
+    const id = ++request;
+    closePortion(); hits = myMatches(q); renderHits(); setStatus('Searching…');
+    try {
+      const data = await getJson('https://search.openfoodfacts.org/search?page_size=24&fields=' + FIELDS + '&q=' + encodeURIComponent(q.replace(/["\\:(){}\[\]^~*?/+!&|]/g, ' ')));
+      if (id !== request) return; // a newer search or scan replaced this one
+      const mine = hits.length, found = ((data && data.hits) || []).map(fromProduct).filter((f) => f.name && f.kcal !== null);
+      hits = hits.concat(found.slice(0, 15)); renderHits();
+      setStatus(found.length || mine ? '' : 'No matches. Try fewer words, or create the food under My foods.');
+    } catch (e) { if (id === request) setStatus(OFFLINE); }
+  }
+  async function lookup(code) {
+    const id = ++request;
+    closePortion(); hits = []; renderHits();
+    const mine = getFoods().find((f) => sameCode(f.barcode, code));
+    if (mine) { choose(mine); return; }
+    setStatus('Looking up ' + code + '…');
+    try {
+      const data = await getJson('https://world.openfoodfacts.org/api/v2/product/' + code + '.json?fields=' + FIELDS);
+      if (id !== request) return;
+      const f = data && data.status !== 0 && data.product ? fromProduct(data.product) : null;
+      if (f && f.name && f.kcal !== null) { f.barcode = code; choose(f); return; }
+      setStatus('');
+      openMyForm({ name: f ? f.name : '', barcode: code, protein: f ? f.protein : null, carbs: f ? f.carbs : null },
+        (f ? 'The database has no calories for this product.' : 'That barcode isn\'t in the database.') + ' Enter the values from the label and it will scan next time.');
+    } catch (e) { if (id === request) setStatus(OFFLINE); }
+  }
+  $('findForm').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const q = $('q').value.trim(), digits = q.replace(/[\s-]/g, '');
+    if (/^\d{8,14}$/.test(digits)) lookup(digits);
+    else if (q.length < 2) setStatus('Type a food name or a barcode.');
+    else { $('q').blur(); search(q); }
+  });
+  // My foods match as you type; the public database is only asked on Search.
+  $('q').addEventListener('input', () => { request++; closePortion(); setStatus(''); hits = myMatches($('q').value); renderHits(); });
+
+  // ---------- barcode scanner ----------
+  const FORMATS = ['ean_13', 'ean_8', 'upc_a'];
+  let libPromise = null, scan = null;
+  function loadLib() {
+    if (!libPromise) libPromise = new Promise((ok, fail) => {
+      const el = document.createElement('script');
+      el.src = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/iife/ponyfill.js';
+      el.integrity = 'sha384-SC+eeXw6D/wcY+7WXZ/FOrAewXC8KjstorLGl/wE/i/pnh5n3WzfaIuDyOHylAof';
+      el.crossOrigin = 'anonymous';
+      el.onload = () => ok(window.BarcodeDetectionAPI.BarcodeDetector);
+      el.onerror = () => { libPromise = null; el.remove(); fail(new Error('scanner library')); };
+      document.head.appendChild(el);
+    });
+    return libPromise;
+  }
+  // The browser's own scanner when it has one, otherwise the library.
+  async function getDetector(forceLib) {
+    if (!forceLib && 'BarcodeDetector' in window) {
+      try {
+        const have = await window.BarcodeDetector.getSupportedFormats();
+        if (FORMATS.every((f) => have.indexOf(f) >= 0)) return { native: true, d: new window.BarcodeDetector({ formats: FORMATS }) };
+      } catch (e) {}
+    }
+    const Lib = await loadLib();
+    return { native: false, d: new Lib({ formats: FORMATS }) };
+  }
+  function stopScan() {
+    if (scan) { if (scan.stream) scan.stream.getTracks().forEach((t) => t.stop()); scan.done = true; scan = null; }
+    $('scanVideo').srcObject = null;
+    if ($('scanner').open) $('scanner').close();
+  }
+  async function startScan() {
+    stopScan();
+    const me = scan = { done: false, stream: null }, video = $('scanVideo');
+    $('scanStatus').textContent = 'Starting camera…';
+    $('scanner').showModal();
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no camera');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      if (me.done) { stream.getTracks().forEach((t) => t.stop()); return; }
+      me.stream = stream; video.srcObject = stream; await video.play();
+    } catch (e) {
+      if (!me.done) $('scanStatus').textContent = e && e.name === 'NotAllowedError'
+        ? 'Camera access is blocked. Allow it in your settings, or type the barcode number into the search box.'
+        : 'Camera unavailable. Type the barcode number into the search box instead.';
+      return;
+    }
+    let det;
+    try { det = await getDetector(false); }
+    catch (e) { if (!me.done) $('scanStatus').textContent = "Couldn't load the scanner. Check your connection, or type the barcode number instead."; return; }
+    if (me.done) return;
+    $('scanStatus').textContent = 'Point the camera at the barcode.';
+    let last = '', errors = 0;
+    while (!me.done) {
+      try {
+        const found = (await det.d.detect(video)).map((b) => b.rawValue).find((v) => /^\d{8,14}$/.test(v));
+        errors = 0;
+        if (me.done) return;
+        if (found && found === last) { // same number twice in a row: not a misread
+          stopScan();
+          if (navigator.vibrate) navigator.vibrate(60);
+          $('q').value = found; lookup(found); return;
+        }
+        if (found) last = found;
+      } catch (e) {
+        if (++errors > 5) {
+          if (det.native) { try { det = await getDetector(true); errors = 0; continue; } catch (e2) {} }
+          if (!me.done) $('scanStatus').textContent = 'The scanner stopped working. Type the barcode number instead.';
+          return;
+        }
+      }
+      await new Promise((ok) => setTimeout(ok, 120));
+    }
+  }
+  $('scanBtn').addEventListener('click', startScan);
+  $('scanClose').addEventListener('click', stopScan);
+  $('scanner').addEventListener('close', stopScan);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
 
   // ---------- targets ----------
   function toggleTargets(open) { $('targetForm').hidden = !open; $('editTargets').hidden = open; showError('targetError', ''); }

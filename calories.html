@@ -226,6 +226,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     <h2 class="eyebrow" id="formTitle">Add manually</h2>
     <form id="foodForm" novalidate>
       <label>Food<input id="fName" type="text" maxlength="80" placeholder="e.g. Chicken and rice" autocomplete="off"></label>
+      <label id="fPortionRow" hidden style="margin-top:10px"><span id="fPortionLabel">Portion</span><input id="fPortion" type="number" inputmode="decimal" min="0" step="any"></label>
       <div class="grid">
         <label>Calories (kcal)<input id="fKcal" type="number" inputmode="decimal" min="0" step="any"></label>
         <label>Protein (g)<input id="fProtein" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
@@ -295,7 +296,9 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
 <script>
 (function () {
   'use strict';
-  // Storage: cal:log:YYYY-MM-DD = [{ id, name, kcal, protein, carbs, fat, fibre, portion? }]
+  // Storage: cal:log:YYYY-MM-DD = [{ id, name, kcal, protein, carbs, fat, fibre,
+  //                                 portion?, amount?, unit?, per? }]  (per = values for 1 unit,
+  //                                 so changing the portion rescales without rounding drift)
   //          cal:food:<id>      = { id, name, qty, unit, kcal, protein, carbs, fat, fibre, barcode? }
   //                               (one key per food, so edits on two devices merge)
   //          cal:targets        = { kcal, protein, carbs, fat, fibre }
@@ -339,7 +342,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   }
 
   let viewDay = null;   // null = follow today
-  let editing = null;   // { day, id } while an entry is being edited
+  let editing = null;   // { day, id, amount, unit, per, plain } while an entry is being edited
   const day = () => viewDay || today();
   function getLog(k) { const l = read(LOG + k); return Array.isArray(l) ? l.filter(Boolean) : []; }
   function getTargets() {
@@ -416,7 +419,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     return isFinite(n) && n >= 0 && n <= 100000 ? n : null;
   }
   function resetForm() {
-    editing = null;
+    editing = null; $('fPortionRow').hidden = true;
     $('foodForm').reset(); showError('foodError', '');
     $('formTitle').textContent = 'Add manually'; $('saveFood').textContent = 'Add food';
     $('cancelEdit').hidden = true;
@@ -425,7 +428,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   const newId = () => 'c' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   function add(e) {
     const item = Object.assign({ id: newId(), name: e.name, kcal: num(e.kcal) }, eachMacro((k) => num(e[k])));
-    if (e.portion) item.portion = e.portion;
+    if (e.portion) ['portion', 'amount', 'unit', 'per'].forEach((k) => { if (e[k] != null) item[k] = e[k]; });
     write(LOG + day(), getLog(day()).concat(item));
   }
 
@@ -437,12 +440,36 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     const bad = MACROS.find((k) => e[k] === null);
     if (bad) { showError('foodError', BAD_MACRO); $(field('f', bad)).focus(); return; }
     if (editing) {
+      const n = amount('fPortion', null);
+      if (!n) { showError('foodError', 'Enter a portion above 0.'); $('fPortion').focus(); return; }
+      // A food typed in by hand has no portion until you change it from 1 serving.
+      if (!editing.plain || n !== 1) Object.assign(e, { portion: unitText(n, editing.unit), amount: n, unit: editing.unit, per: editing.per });
       const list = getLog(editing.day), i = list.findIndex((x) => x.id === editing.id);
       if (i >= 0) { list[i] = Object.assign({}, list[i], e); write(LOG + editing.day, list); }
       else add(e); // deleted on another device meanwhile: keep what was typed
     } else add(e);
     resetForm(); render();
   });
+  // Portion of a logged entry. Older entries only have the text, e.g. "150 g".
+  function portionOf(e) {
+    const m = /^([\d.,]+) (g|ml|serving)s?$/.exec(e.portion || '');
+    const n = num(e.amount) || (m ? num(m[1].replace(/,/g, '')) : 0) || 1;
+    const per = {};
+    METRICS.forEach((x) => { per[x.key] = e.per && e.per[x.key] != null ? num(e.per[x.key]) : num(e[x.key]) / n; });
+    return { amount: n, unit: e.unit || (m ? m[2] : 'serving'), per, plain: !e.portion };
+  }
+  // Changing the portion rescales the calories and macros...
+  $('fPortion').addEventListener('input', () => {
+    const n = amount('fPortion', null);
+    if (!editing || !n) return;
+    editing.amount = n;
+    METRICS.forEach((m) => { $(field('f', m.key)).value = Math.round(editing.per[m.key] * n * 10) / 10; });
+  });
+  // ...and a value corrected by hand becomes the new basis for that portion.
+  METRICS.forEach((m) => $(field('f', m.key)).addEventListener('input', () => {
+    const v = amount(field('f', m.key), 0);
+    if (editing && v !== null) editing.per[m.key] = v / editing.amount;
+  }));
   $('cancelEdit').addEventListener('click', () => { resetForm(); render(); });
   $('recent').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-recent]');
@@ -460,7 +487,9 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     } else if (ed) {
       const e = list.find((x) => String(x.id) === ed.dataset.edit);
       if (!e) return;
-      resetForm(); editing = { day: day(), id: e.id };
+      resetForm(); editing = Object.assign({ day: day(), id: e.id }, portionOf(e));
+      $('fPortion').value = editing.amount; $('fPortionRow').hidden = false;
+      $('fPortionLabel').textContent = 'Portion (' + (editing.unit === 'serving' ? 'servings' : editing.unit) + ')';
       $('fName').value = e.name || ''; $('fKcal').value = num(e.kcal);
       MACROS.forEach((k) => { $(field('f', k)).value = num(e[k]); });
       $('formTitle').textContent = 'Edit food'; $('saveFood').textContent = 'Save changes';
@@ -483,7 +512,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     }
     return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
-  const unitText = (n, unit) => fmt(n) + ' ' + (unit === 'serving' && n !== 1 ? 'servings' : unit);
+  const unitText = (n, unit) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + (unit === 'serving' && n !== 1 ? 'servings' : unit);
   const macroText = (f) => fmt(num(f.kcal)) + ' kcal' + MACROS.map((k) => ' · ' + fmt(num(f[k])) + ' g ' + k).join('');
   const sameCode = (a, b) => !!a && !!b && String(a).replace(/^0+/, '') === String(b).replace(/^0+/, '');
 
@@ -575,7 +604,9 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     const n = amount('pAmount', null);
     if (!current || !n) return null;
     const x = n / num(current.qty), round = (v) => Math.round(num(v) * x * 10) / 10;
-    return Object.assign({ name: current.name, portion: unitText(n, current.unit), kcal: round(current.kcal) }, eachMacro((k) => round(current[k])));
+    const per = {};
+    METRICS.forEach((m) => { per[m.key] = num(current[m.key]) / num(current.qty); });
+    return Object.assign({ name: current.name, portion: unitText(n, current.unit), amount: n, unit: current.unit, per, kcal: round(current.kcal) }, eachMacro((k) => round(current[k])));
   }
   function preview() { const p = portion(); $('pPreview').textContent = p ? macroText(p) : 'Enter an amount above 0.'; }
   $('pAmount').addEventListener('input', preview);

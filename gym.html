@@ -818,7 +818,7 @@ img, video, canvas, svg { max-width: 100%; }
 .po-plan-item { padding: 10px 0; border-top: 1px solid var(--border); }
 .po-plan-item-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .po-plan-nums { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
-.po-plan-nums label { flex: 1; min-width: 0; }
+.po-plan-nums label { flex: 1; min-width: 0; font-size: 11px; color: var(--text-2); }
 .po-plan-nums input, .po-plan-text {
   display: block; width: 100%; margin-top: 3px; padding: 9px 8px;
   border: 1px solid var(--border-strong); border-radius: 10px; background: rgba(0,0,0,0.28);
@@ -1544,7 +1544,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
 
     <!-- Log a set -->
     <div class="po-sub-section">
-      <div class="po-sub-title">Log today's top set</div>
+      <div class="po-sub-title" id="logTitle">Log today's top set</div>
       <div class="po-bw-banner" id="bwBanner">Bodyweight — log reps only</div>
       <div class="po-last-set" id="lastSet">
         <span class="po-last-label">Last time</span>
@@ -1575,6 +1575,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
           </div>
         </div>
       </div>
+      <div class="po-plan-nums" id="cardioGrid" style="display:none;margin:0 0 14px"></div>
       <button class="po-btn-primary" id="logBtn">Log set</button>
     </div>
 
@@ -1603,7 +1604,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
           <div class="po-stat-val" id="oneRm">—<span class="po-unit" id="oneRmUnit">kg</span></div>
         </div>
         <div class="po-stat-box">
-          <div class="po-stat-label">Best set</div>
+          <div class="po-stat-label" id="bestSetLabel">Best set</div>
           <div class="po-stat-val" id="bestSet">—</div>
         </div>
         <div class="po-stat-box">
@@ -1883,14 +1884,44 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     [/^upper\b/i, /\b(push|pull|chest|back|shoulders?|arms?)\b/i],
     [/^lower\b/i, /\b(legs?|glutes?|quads?|hamstrings?|calves)\b/i]
   ];
+  // Cardio (the treadmill) has bw and cardio set, and logs
+  // { mins, speed, incline } with zero weight and reps. It fits every day.
+  const CARDIO_FIELDS = [
+    ['mins', 'Time (min)', 0.5, 600], ['speed', 'Speed', 0.1, 40], ['incline', 'Incline (%)', -10, 40]
+  ];
+  function speedUnit() { return unit() === 'lb' ? 'mph' : 'km/h'; }
+  function cardioLabel(f) { return f[0] === 'speed' ? 'Speed (' + speedUnit() + ')' : f[1]; }
+  function cardioDist(l) { return (l.mins || 0) / 60 * (l.speed || 0); }
+  function distText(n) { return (Math.round(n * 100) / 100) + (unit() === 'lb' ? ' mi' : ' km'); }
+  function cardioText(l) { return l.mins + ' min · ' + l.speed + ' ' + speedUnit() + ' · ' + l.incline + '% incline'; }
+  function cardioStart(ex) {
+    const logs = state.logs[ex.id] || [], l = logs[logs.length - 1];
+    return l ? { mins: l.mins, speed: l.speed, incline: l.incline } : { mins: 20, speed: unit() === 'lb' ? 3 : 5, incline: 0 };
+  }
+  // Returns a message if a value is out of range, or '' if all are fine.
+  function cardioProblem(v) {
+    const bad = CARDIO_FIELDS.find(f => !(v[f[0]] >= f[2] && v[f[0]] <= f[3]));
+    return bad ? cardioLabel(bad) + ' must be between ' + bad[2] + ' and ' + bad[3] + '.' : '';
+  }
+  function cardioLog(v) {
+    return { weight: 0, reps: 0, mins: v.mins, speed: v.speed, incline: v.incline, date: new Date().toISOString() };
+  }
+  // One logged set in words.
+  function setText1(ex, l) {
+    return ex.cardio ? cardioText(l) : ex.bw ? l.reps + ' reps' : l.weight + unit() + ' × ' + l.reps;
+  }
+  // The number used to compare one set with another.
+  function setScore(ex, l) { return ex.cardio ? cardioDist(l) : ex.bw ? l.reps : estimate1RM(l.weight, l.reps); }
   function exerciseFitsDay(e, dayId) {
+    if (e.cardio) return true;
     if (e.day === dayId) return true;
     const group = DAY_GROUPS.find(g => g[0].test(dayName(dayId)));
     return !!group && group[1].test(dayName(e.day));
   }
   function getFiltered() {
     return state.exercises.filter(e =>
-      (e.gym === state.filterGym || e.gym === 'both') && exerciseFitsDay(e, state.filterDay));
+      (e.gym === state.filterGym || e.gym === 'both') && exerciseFitsDay(e, state.filterDay))
+      .sort((a, b) => !!a.cardio - !!b.cardio);  // lifts first
   }
   function getCurrentEx() {
     const f = getFiltered();
@@ -1969,7 +2000,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     noMsg.style.display = 'none';
     if (!f.find(e => e.id === state.currentEx)) state.currentEx = f[0].id;
     sel.innerHTML = f.map(e => {
-      const wLbl = e.bw ? ' · BW' : (e.startWeight ? ' · ' + e.startWeight + unit() : '');
+      const wLbl = e.cardio ? '' : e.bw ? ' · BW' : (e.startWeight ? ' · ' + e.startWeight + unit() : '');
       const sh = e.gym === 'both' ? ' ★' : '';
       return '<option value="' + e.id + '"' + (e.id === state.currentEx ? ' selected' : '') + '>' + escape(e.name) + wLbl + sh + '</option>';
     }).join('');
@@ -1981,7 +2012,18 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const oneRmLbl = $('oneRmLabel');
     const grid = $('logGrid');
     $('weightLabel').textContent = 'Weight (' + unit() + ')';
-    if (ex && ex.bw) {
+    const cardio = !!(ex && ex.cardio);
+    grid.style.display = cardio ? 'none' : '';
+    $('cardioGrid').style.display = cardio ? '' : 'none';
+    $('logTitle').textContent = cardio ? "Log today's session" : "Log today's top set";
+    $('logBtn').textContent = cardio ? 'Log session' : 'Log set';
+    $('bestSetLabel').textContent = cardio ? 'Furthest' : 'Best set';
+    if (cardio) {
+      banner.classList.remove('show');
+      oneRmLbl.textContent = 'Longest';
+      $('cardioGrid').innerHTML = CARDIO_FIELDS.map(f => '<label>' + cardioLabel(f)
+        + '<input type="number" data-cardio="' + f[0] + '" value="' + cardioStart(ex)[f[0]] + '" inputmode="decimal" step="any"></label>').join('');
+    } else if (ex && ex.bw) {
       banner.classList.add('show');
       wField.style.display = 'none';
       grid.classList.add('po-bw-mode');
@@ -2001,7 +2043,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const logs = ex ? getLogs() : [];
     if (!ex || !logs.length) { wrap.classList.remove('show'); return; }
     const last = logs[logs.length - 1];
-    const setStr = ex.bw ? (last.reps + ' reps') : (last.weight + unit() + ' × ' + last.reps);
+    const setStr = setText1(ex, last);
     const d = new Date(last.date);
     const da = Math.floor((Date.now() - d.getTime()) / 86400000);
     const ago = da === 0 ? 'today' : da === 1 ? 'yesterday' : da + ' days ago';
@@ -2014,6 +2056,14 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const ex = getCurrentEx();
     if (!ex) { wrap.innerHTML = '<div class="po-rx-empty">Pick a gym and day above.</div>'; return; }
     const logs = getLogs();
+    if (ex.cardio) {
+      const v = cardioStart(ex);
+      wrap.innerHTML = '<div class="po-rx-card"><div class="po-rx-label">' + escape(ex.name) + (logs.length ? '' : ' · starting point') + '</div>'
+        + '<div class="po-rx-headline"><span class="po-accent">' + v.mins + '</span> min at ' + v.speed + ' ' + speedUnit() + '</div>'
+        + '<span class="po-rx-tag hold">' + v.incline + '% incline</span><p class="po-rx-reason">'
+        + (logs.length ? 'Same as your last session (' + distText(cardioDist(v)) + '). Change the time, speed or incline to suit.' : 'A gentle start. Set the time, speed and incline to suit you.') + '</p></div>';
+      return;
+    }
     const rx = getRx(ex, logs);
     if (!rx) {
       const sw = ex.startWeight, sr = ex.repMin;
@@ -2035,12 +2085,14 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const ex = getCurrentEx();
     const logs = ex ? getLogs() : [];
     if (!logs.length) {
-      $('oneRm').innerHTML = '—<span class="po-unit">' + unit() + '</span>';
+      $('oneRm').innerHTML = '—<span class="po-unit">' + (ex && ex.cardio ? 'min' : unit()) + '</span>';
       $('bestSet').textContent = '—';
       $('sessionCount').textContent = '—';
       return;
     }
-    if (ex.bw) {
+    if (ex.cardio) {
+      $('oneRm').innerHTML = Math.max.apply(null, logs.map(l => l.mins)) + '<span class="po-unit">min</span>';
+    } else if (ex.bw) {
       const br = Math.max.apply(null, logs.map(l => l.reps));
       $('oneRm').innerHTML = br + '<span class="po-unit">reps</span>';
     } else {
@@ -2049,11 +2101,9 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     }
     let best = logs[0];
     logs.forEach(l => {
-      const cur = ex.bw ? l.reps : estimate1RM(l.weight, l.reps);
-      const bestVal = ex.bw ? best.reps : estimate1RM(best.weight, best.reps);
-      if (cur > bestVal) best = l;
+      if (setScore(ex, l) > setScore(ex, best)) best = l;
     });
-    $('bestSet').textContent = ex.bw ? (best.reps + 'r') : (best.weight + '×' + best.reps);
+    $('bestSet').textContent = ex.cardio ? distText(cardioDist(best)) : ex.bw ? (best.reps + 'r') : (best.weight + '×' + best.reps);
     $('sessionCount').textContent = logs.length;
   }
   function renderSparkline() {
@@ -2066,7 +2116,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       return;
     }
     svg.style.display = 'block'; empty.style.display = 'none';
-    const vals = logs.map(l => ex.bw ? l.reps : estimate1RM(l.weight, l.reps));
+    const vals = logs.map(l => setScore(ex, l));
     const min = Math.min.apply(null, vals);
     const max = Math.max.apply(null, vals);
     const range = max - min || 1;
@@ -2095,7 +2145,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     wrap.innerHTML = logs.slice(0, 12).map((l, i) => {
       const d = new Date(l.date);
       const dStr = (d.getMonth() + 1) + '/' + d.getDate();
-      const setStr = ex.bw ? (l.reps + ' reps') : (l.weight + unit() + ' × ' + l.reps);
+      const setStr = setText1(ex, l);
       const realIdx = logs.length - 1 - i; // since we reversed
       return '<div class="po-hist-row">'
         + '<div class="po-hist-date">' + dStr + '</div>'
@@ -2272,6 +2322,11 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     return dows[dt.getDay()] + ' ' + mons[dt.getMonth()] + ' ' + dt.getDate();
   }
 
+  function minsOf(logs) { return Math.round(logs.reduce((s, l) => s + (l.mins || 0), 0) * 10) / 10; }
+  function cardioMeta(logs) {
+    return logs.length === 1 ? cardioText(logs[0])
+      : logs.length + ' sessions · ' + minsOf(logs) + ' min · ' + distText(logs.reduce((s, l) => s + cardioDist(l), 0));
+  }
   function summarizeDay(daySets) {
     // daySets: [{ex, log}]. Group by exercise, return {sets: N, vol: kg, perEx: [...]}.
     const byEx = {};
@@ -2283,7 +2338,8 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const perEx = Object.values(byEx);
     const totalSets = perEx.reduce((s, e) => s + e.sets.length, 0);
     const totalVol = perEx.reduce((s, e) => s + e.vol, 0);
-    return { perEx, totalSets, totalVol };
+    const cardioMins = perEx.reduce((s, e) => s + (e.ex.cardio ? minsOf(e.sets) : 0), 0);
+    return { perEx, totalSets, totalVol, cardioMins };
   }
 
   function renderTodaysWorkout() {
@@ -2300,7 +2356,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     eyebrow.textContent = 'TODAY · ' + dows[d.getDay()] + ', ' + mons[d.getMonth()] + ' ' + d.getDate();
 
     $('poTwSetCount').textContent = sum.totalSets;
-    $('poTwTotalVol').textContent = Math.round(sum.totalVol).toLocaleString() + ' ' + u + ' lifted';
+    $('poTwTotalVol').textContent = Math.round(sum.totalVol).toLocaleString() + ' ' + u + ' lifted' + (sum.cardioMins ? ' · ' + sum.cardioMins + ' min cardio' : '');
 
     const list = $('poTwList');
     const empty = $('poTwEmpty');
@@ -2313,7 +2369,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
         const top = e.ex.bw
           ? 'top ' + Math.max.apply(null, e.sets.map(s => s.reps)) + ' reps'
           : 'top ' + Math.max.apply(null, e.sets.map(s => s.weight)) + u;
-        const meta = e.ex.bw
+        const meta = e.ex.cardio ? cardioMeta(e.sets) : e.ex.bw
           ? (e.sets.length + ' set' + (e.sets.length === 1 ? '' : 's') + ' · ' + top)
           : (e.sets.length + ' set' + (e.sets.length === 1 ? '' : 's') + ' · ' + top + ' · ' + Math.round(e.vol) + u + ' total');
         return '<li class="po-tw-row">'
@@ -2351,13 +2407,14 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       const isDone = !!doneDays[dk];
       const exRows = sum.perEx.map(e =>
         '<div class="po-tw-past-ex"><span class="po-tw-row-name">' + escape(e.ex.name) + '</span>'
-        + '<span class="po-tw-row-meta">' + e.sets.length + ' set' + (e.sets.length === 1 ? '' : 's') + '</span>'
+        + '<span class="po-tw-row-meta">' + (e.ex.cardio ? cardioMeta(e.sets) : e.sets.length + ' set' + (e.sets.length === 1 ? '' : 's')) + '</span>'
         + removeBtn(e.ex, dk) + '</div>').join('');
       return '<div class="po-tw-past-day">'
         + '<div class="po-tw-past-day-h">'
         +   '<span class="po-tw-past-day-date">' + fmtPastDate(dk) + '</span>'
         +   '<span class="po-tw-past-day-summary">'
         +     sum.totalSets + ' sets · ' + Math.round(sum.totalVol).toLocaleString() + ' ' + u
+        +     (sum.cardioMins ? ' · ' + sum.cardioMins + ' min cardio' : '')
         +     (isDone ? ' <span class="po-tw-past-day-done">DONE</span>' : '')
         +   '</span>'
         + '</div>'
@@ -2368,7 +2425,8 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
 
   // ============================================================
   // WORKOUT PLAN
-  // state.plans[YYYY-MM-DD] = { split?, items: [{ id, exId, sets, reps, weight }] }
+  // state.plans[YYYY-MM-DD] = { split?, items: [{ id, exId, sets, reps, weight, rest }] }
+  // Treadmill items also have mins, speed and incline.
   // split is only stored when it differs from the rotation. Lives in the
   // main state, so it syncs with everything else on this page.
   // ============================================================
@@ -2422,6 +2480,19 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     saveState();
   }
   function exById(id) { return state.exercises.find(e => e.id === id); }
+  function cardioItem(ex, v) {
+    v = v || cardioStart(ex);
+    return { id: uid(), exId: ex.id, sets: 1, reps: 0, weight: 0, rest: 0, mins: v.mins, speed: v.speed, incline: v.incline };
+  }
+  // The treadmill exercise, made the first time it's needed.
+  function treadmill() {
+    let ex = state.exercises.find(e => e.cardio);
+    if (ex) return ex;
+    const taken = state.exercises.some(e => e.name.trim().toLowerCase() === 'treadmill');
+    ex = { id: uid(), name: taken ? 'Treadmill (cardio)' : 'Treadmill', gym: 'both', day: '', bw: true, cardio: true, startWeight: 0, repMin: 1, repMax: 1, step: 1, rest: 0 };
+    state.exercises.push(ex);
+    return ex;
+  }
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
   // A logged day as plan items: equal sets in a row become one item.
@@ -2432,7 +2503,8 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const items = [];
     const planned = getPlan(dk).items;
     const restFor = id => restOf(planned.find(i => i.exId === id) || { exId: id });
-    order.forEach(id => sets.filter(x => x.ex.id === id).forEach(({ log }) => {
+    order.forEach(id => sets.filter(x => x.ex.id === id).forEach(({ ex, log }) => {
+      if (ex.cardio) { items.push(cardioItem(ex, log)); return; }
       const last = items[items.length - 1];
       if (last && last.exId === id && last.weight === log.weight && last.reps === log.reps) last.sets++;
       else items.push({ id: uid(), exId: id, sets: 1, reps: log.reps, weight: log.weight || 0, rest: restFor(id) });
@@ -2465,16 +2537,21 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       + '<div class="po-plan-item-top"><span class="po-tw-row-name">' + escape(ex.name) + '</span>'
       + (isToday ? '<span class="po-tw-row-meta">' + done + '/' + i.sets + ' logged</span>' : '')
       + '<button class="po-tw-del" type="button" data-act="remove" style="margin:0" aria-label="Remove ' + escape(ex.name) + ' from the plan">×</button></div>'
-      + '<div class="po-plan-nums">'
+      + (ex.cardio ? '<div class="po-plan-nums">'
+        + CARDIO_FIELDS.map(f => num(f[0], cardioLabel(f), i[f[0]], 'inputmode="decimal" step="any" min="' + f[2] + '" max="' + f[3] + '"')).join('')
+        + '</div><div class="po-plan-rest" style="align-items:center"><span class="po-plan-msg" data-dist style="flex:1;margin:0">' + distText(cardioDist(i)) + '</span>'
+        + (isToday ? '<button class="po-btn-secondary" type="button" data-act="log"' + (done >= i.sets ? ' disabled>Done' : '>Log session') + '</button>' : '')
+        + '</div></div>' : '<div class="po-plan-nums">'
       + num('sets', 'Sets', i.sets, 'inputmode="numeric" min="1" max="20" step="1"')
       + num('reps', 'Reps', i.reps, 'inputmode="numeric" min="1" max="100" step="1"')
       + (ex.bw ? '' : num('weight', 'Weight (' + unit() + ')', i.weight, 'inputmode="decimal" min="0" step="any"'))
       + '</div><div class="po-plan-rest"><label>Rest between sets<select class="po-ex-select" data-num="rest">' + restOptions(restOf(i), true) + '</select></label>'
       + (isToday ? '<button class="po-btn-secondary" type="button" data-act="log"' + (done >= i.sets ? ' disabled>Done' : '>Log set') + '</button>' : '')
-      + '</div></div>';
+      + '</div></div>');
   }
   function planNewHtml(match) {
-    if (!planNew) return '<button class="po-btn-secondary" type="button" data-act="new" style="width:100%;margin-top:12px">+ New exercise</button>';
+    if (!planNew) return '<div class="po-plan-new-btns"><button class="po-btn-secondary" type="button" data-act="new">+ New exercise</button>'
+      + '<button class="po-btn-secondary" type="button" data-act="treadmill">+ Treadmill</button></div>';
     const d = planNew, day = d.day || (match ? match.id : state.filterDay);
     const num = (key, label, attrs) => '<label>' + label + '<input type="number" data-new="' + key + '" value="' + escape(d[key]) + '" ' + attrs + '></label>';
     return '<div class="po-plan-new">'
@@ -2499,6 +2576,14 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const sets = Math.round(parseFloat(d.sets)), reps = Math.round(parseFloat(d.reps));
     const weight = d.bw || d.weight === '' ? 0 : parseFloat(d.weight);
     if (!name) { alert('Enter a name for the exercise.'); return false; }
+    const same = state.exercises.find(e => e.name.trim().toLowerCase() === name.toLowerCase());
+    if (same ? same.cardio : name.toLowerCase() === 'treadmill') {
+      const p = getPlan(dk);
+      p.items.push(cardioItem(same || treadmill()));
+      setPlan(dk, p); planNew = null; renderAll();
+      planMsg('Treadmill added. Set the time, speed and incline above.');
+      return true;
+    }
     if (!(sets >= 1 && sets <= 20)) { alert('Sets must be between 1 and 20.'); return false; }
     if (!(reps >= 1 && reps <= 100)) { alert('Reps must be between 1 and 100.'); return false; }
     if (!(weight >= 0 && weight <= 2000)) { alert('Enter a valid weight, or leave it blank.'); return false; }
@@ -2581,9 +2666,11 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     }
     if (act === 'savenew') { savePlanNew(dk, dayEl.querySelector('[data-new="day"]').value); return; }
     if (act === 'remove') { p.items = p.items.filter(i => i.id !== itemEl.dataset.item); setPlan(dk, p); renderPlan(); return; }
+    if (act === 'treadmill') { const ex = treadmill(); p.items.push(cardioItem(ex)); setPlan(dk, p); renderAll(); return; }
     if (act === 'add') {
       const ex = exById(pick('ex'));
       if (!ex) return;
+      if (ex.cardio) { p.items.push(cardioItem(ex)); setPlan(dk, p); renderPlan(); return; }
       const logs = state.logs[ex.id] || [], rx = getRx(ex, logs);  // same advice as the "next session" card
       const lastDay = logs.length ? logDay(logs[logs.length - 1]) : '';
       p.items.push({ id: uid(), exId: ex.id, sets: logs.filter(l => logDay(l) === lastDay).length || 3,
@@ -2600,6 +2687,10 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     if (act === 'log') {
       const i = p.items.find(x => x.id === itemEl.dataset.item), ex = i && exById(i.exId);
       if (!ex) return;
+      if (ex.cardio) {
+        state.logs[ex.id] = (state.logs[ex.id] || []).concat(cardioLog(i));
+        saveState(); renderAll(); planMsg('Logged ' + ex.name + ', ' + cardioText(i) + '.'); return;
+      }
       if (!ex.bw && !(i.weight > 0)) { alert('Enter a weight.'); return; }
       state.logs[ex.id] = (state.logs[ex.id] || []).concat({ weight: ex.bw ? 0 : i.weight, reps: i.reps, date: new Date().toISOString() });
       saveState(); renderAll();
@@ -2641,6 +2732,13 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const i = p.items.find(x => x.id === e.target.closest('[data-item]').dataset.item);
     if (!i) return;
     let v = parseFloat(e.target.value);
+    const cf = CARDIO_FIELDS.find(f => f[0] === key);
+    if (cf) {
+      if (!(v >= cf[2] && v <= cf[3])) { e.target.value = i[key]; return; }
+      i[key] = v; e.target.value = v; setPlan(dk, p);
+      e.target.closest('[data-item]').querySelector('[data-dist]').textContent = distText(cardioDist(i));
+      return;
+    }
     if (key !== 'weight') v = Math.round(v);
     const max = { sets: 20, reps: 100, weight: 2000, rest: 3600 }[key];
     if (!(v >= (key === 'weight' || key === 'rest' ? 0 : 1) && v <= max)) { e.target.value = i[key]; return; } // not valid: put it back
@@ -2832,6 +2930,15 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
   $('logBtn').addEventListener('click', () => {
     const ex = getCurrentEx();
     if (!ex) return;
+    if (ex.cardio) {
+      const v = {};
+      $('cardioGrid').querySelectorAll('input').forEach(i => { v[i.dataset.cardio] = parseFloat(i.value); });
+      const problem = cardioProblem(v);
+      if (problem) { alert(problem); return; }
+      state.logs[ex.id] = (state.logs[ex.id] || []).concat(cardioLog(v));
+      saveState(); renderAll();
+      return;
+    }
     const reps = parseInt($('repsRow').dataset.value, 10) || 0;
     if (reps <= 0) { alert('Pick a rep count.'); return; }
     const w = ex.bw ? 0 : (parseFloat($('weightInput').value) || 0);
@@ -2906,6 +3013,8 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     }
     renderModalSegs();
     toggleBwFields();
+    const cardio = mode === 'edit' && !!ex.cardio;
+    [$('exDaySeg').parentElement, $('exBw').parentElement, $('exNumFields')].forEach(el => { el.style.display = cardio ? 'none' : ''; });
     $('exModalBg').classList.add('show');
     setTimeout(() => $('exName').focus(), 60);
   }
@@ -2925,6 +3034,11 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const name = $('exName').value.trim();
     if (!name) { alert('Name is required.'); return; }
     if (!modalGym) { alert('Pick a gym.'); return; }
+    const editing = editingExId && state.exercises.find(e => e.id === editingExId);
+    if (editing && editing.cardio) {
+      editing.name = name; editing.gym = modalGym;
+      saveState(); $('exModalBg').classList.remove('show'); renderAll(); return;
+    }
     if (!modalDay) { alert('Pick a day.'); return; }
     const isBw = $('exBw').checked;
     const repMin = parseInt($('exRepMin').value, 10) || 6;
@@ -3387,6 +3501,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     let workoutDays = new Set();
     let totalVolumeInWindow = 0;
     state.exercises.forEach(ex => {
+      if (ex.cardio) return;  // says nothing about muscle gain
       const logs = (state.logs[ex.id] || []).slice();
       if (logs.length < 2 || ex.bw) {
         // Still count volume / sessions even for bodyweight + sparse exercises

@@ -226,7 +226,11 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     <h2 class="eyebrow" id="formTitle">Add manually</h2>
     <form id="foodForm" novalidate>
       <label>Food<input id="fName" type="text" maxlength="80" placeholder="e.g. Chicken and rice" autocomplete="off"></label>
-      <label id="fPortionRow" hidden style="margin-top:10px"><span id="fPortionLabel">Portion</span><input id="fPortion" type="number" inputmode="decimal" min="0" step="any"></label>
+      <div class="grid grid-2" style="margin-bottom:0">
+        <label>Portion<input id="fPortion" type="number" inputmode="decimal" min="0" step="any" value="1"></label>
+        <label>Unit<select id="fUnit"><option value="serving">servings</option><option value="g">grams (g)</option><option value="ml">ml</option></select></label>
+      </div>
+      <p class="metric-left" id="fHint" role="status"></p>
       <div class="grid">
         <label>Calories (kcal)<input id="fKcal" type="number" inputmode="decimal" min="0" step="any"></label>
         <label>Protein (g)<input id="fProtein" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
@@ -342,7 +346,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   }
 
   let viewDay = null;   // null = follow today
-  let editing = null;   // { day, id, amount, unit, per, plain } while an entry is being edited
+  let editing = null;   // { day, id, amount, unit, per, relabel } while an entry is being edited
   const day = () => viewDay || today();
   function getLog(k) { const l = read(LOG + k); return Array.isArray(l) ? l.filter(Boolean) : []; }
   function getTargets() {
@@ -418,9 +422,12 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     const n = Number(el.value);
     return isFinite(n) && n >= 0 && n <= 100000 ? n : null;
   }
+  const HINT_ADD = 'Enter the calories and macros for this whole portion.';
+  const HINT_EDIT = 'Changing the portion updates the values below.';
+  function setHint(msg) { $('fHint').textContent = msg; }
   function resetForm() {
-    editing = null; $('fPortionRow').hidden = true;
-    $('foodForm').reset(); showError('foodError', '');
+    editing = null;
+    $('foodForm').reset(); setHint(HINT_ADD); showError('foodError', '');
     $('formTitle').textContent = 'Add manually'; $('saveFood').textContent = 'Add food';
     $('cancelEdit').hidden = true;
   }
@@ -439,11 +446,12 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     if (e.kcal === null) { showError('foodError', 'Enter the calories as a number, 0 or more.'); $('fKcal').focus(); return; }
     const bad = MACROS.find((k) => e[k] === null);
     if (bad) { showError('foodError', BAD_MACRO); $(field('f', bad)).focus(); return; }
+    const n = amount('fPortion', null), unit = $('fUnit').value;
+    if (!n) { showError('foodError', 'Enter a portion above 0.'); $('fPortion').focus(); return; }
+    const per = {};
+    METRICS.forEach((m) => { per[m.key] = editing ? editing.per[m.key] : e[m.key] / n; });
+    Object.assign(e, { portion: unitText(n, unit), amount: n, unit, per });
     if (editing) {
-      const n = amount('fPortion', null);
-      if (!n) { showError('foodError', 'Enter a portion above 0.'); $('fPortion').focus(); return; }
-      // A food typed in by hand has no portion until you change it from 1 serving.
-      if (!editing.plain || n !== 1) Object.assign(e, { portion: unitText(n, editing.unit), amount: n, unit: editing.unit, per: editing.per });
       const list = getLog(editing.day), i = list.findIndex((x) => x.id === editing.id);
       if (i >= 0) { list[i] = Object.assign({}, list[i], e); write(LOG + editing.day, list); }
       else add(e); // deleted on another device meanwhile: keep what was typed
@@ -456,14 +464,37 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
     const n = num(e.amount) || (m ? num(m[1].replace(/,/g, '')) : 0) || 1;
     const per = {};
     METRICS.forEach((x) => { per[x.key] = e.per && e.per[x.key] != null ? num(e.per[x.key]) : num(e[x.key]) / n; });
-    return { amount: n, unit: e.unit || (m ? m[2] : 'serving'), per, plain: !e.portion };
+    return { amount: n, unit: e.unit || (m ? m[2] : 'serving'), per };
   }
   // Changing the portion rescales the calories and macros...
   $('fPortion').addEventListener('input', () => {
     const n = amount('fPortion', null);
     if (!editing || !n) return;
+    if (editing.relabel) { rebase(n); return; }
     editing.amount = n;
     METRICS.forEach((m) => { $(field('f', m.key)).value = Math.round(editing.per[m.key] * n * 10) / 10; });
+  });
+  // Same food, described in another unit: keep the values, change what they're per.
+  function rebase(n) {
+    METRICS.forEach((m) => { editing.per[m.key] *= editing.amount / n; });
+    editing.amount = n;
+  }
+  $('fPortion').addEventListener('change', () => {
+    if (editing && editing.relabel && amount('fPortion', null)) { editing.relabel = false; setHint(HINT_EDIT); }
+  });
+  $('fUnit').addEventListener('change', () => {
+    const unit = $('fUnit').value;
+    if (!editing) { // swap the untouched default: 1 serving <-> an empty weight
+      if (unit !== 'serving' && $('fPortion').value === '1') { $('fPortion').value = ''; $('fPortion').focus(); }
+      else if (unit === 'serving' && !$('fPortion').value) $('fPortion').value = 1;
+      return;
+    }
+    editing.unit = unit;
+    if (unit === 'serving') { rebase(1); editing.relabel = false; $('fPortion').value = 1; setHint(HINT_EDIT); }
+    else {
+      editing.relabel = true; $('fPortion').value = ''; $('fPortion').focus();
+      setHint('Enter how many ' + unit + ' this portion is. The values below stay the same.');
+    }
   });
   // ...and a value corrected by hand becomes the new basis for that portion.
   METRICS.forEach((m) => $(field('f', m.key)).addEventListener('input', () => {
@@ -488,8 +519,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
       const e = list.find((x) => String(x.id) === ed.dataset.edit);
       if (!e) return;
       resetForm(); editing = Object.assign({ day: day(), id: e.id }, portionOf(e));
-      $('fPortion').value = editing.amount; $('fPortionRow').hidden = false;
-      $('fPortionLabel').textContent = 'Portion (' + (editing.unit === 'serving' ? 'servings' : editing.unit) + ')';
+      $('fPortion').value = editing.amount; $('fUnit').value = editing.unit; setHint(HINT_EDIT);
       $('fName').value = e.name || ''; $('fKcal').value = num(e.kcal);
       MACROS.forEach((k) => { $(field('f', k)).value = num(e[k]); });
       $('formTitle').textContent = 'Edit food'; $('saveFood').textContent = 'Save changes';
@@ -808,6 +838,7 @@ tfoot th, tfoot td { color: var(--text-primary); font-weight: 700; }
   $('prevDay').addEventListener('click', () => go(shift(day(), -1)));
   $('nextDay').addEventListener('click', () => go(shift(day(), 1)));
 
+  setHint(HINT_ADD);
   render();
   // Redraw when cloud sync or another tab changes the data, and at the 6 AM rollover.
   window.addEventListener('storage', render);

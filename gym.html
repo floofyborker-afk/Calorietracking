@@ -819,11 +819,17 @@ img, video, canvas, svg { max-width: 100%; }
 .po-plan-item-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .po-plan-nums { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
 .po-plan-nums label { flex: 1; min-width: 0; }
-.po-plan-nums input {
+.po-plan-nums input, .po-plan-text {
   display: block; width: 100%; margin-top: 3px; padding: 9px 8px;
   border: 1px solid var(--border-strong); border-radius: 10px; background: rgba(0,0,0,0.28);
   color: var(--text-1); font-family: inherit; font-size: 16px;
 }
+.po-plan-new { margin-top: 12px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 12px; }
+.po-plan-new > label + label, .po-plan-new > .po-plan-check { margin-top: 10px; }
+.po-plan-new select { display: block; width: 100%; margin-top: 3px; }
+.po-plan-body .po-plan-check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
+.po-plan-new-btns { display: flex; gap: 8px; margin-top: 12px; }
+.po-plan-new-btns button { flex: 1; }
 .po-plan-pick { display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
 .po-plan-pick label { flex: 1; min-width: 0; }
 .po-plan-pick select, .po-plan-body > label select { display: block; width: 100%; margin-top: 3px; }
@@ -2328,6 +2334,9 @@ img, video, canvas, svg { max-width: 100%; }
   const PLAN_WEEKS = 4;
   let planWeek = 0;                         // 0 = the 7 days starting today
   let planOpen = wtDateKey(new Date());     // the expanded day
+  let planNaming = false;                   // typing a custom workout name for that day
+  let planNew = null;                       // the "new exercise" form, kept across redraws
+  function openPlanDay(dk) { planOpen = dk; planNaming = false; planNew = null; }
   function addDays(dk, n) { const d = wtParseKey(dk); d.setDate(d.getDate() + n); return wtDateKey(d); }
   function planDayKeys() {
     const start = addDays(wtDateKey(new Date()), planWeek * 7);
@@ -2405,6 +2414,48 @@ img, video, canvas, svg { max-width: 100%; }
       + (isToday ? '<button class="po-btn-secondary" type="button" data-act="log"' + (done >= i.sets ? ' disabled>Done' : '>Log set') + '</button>' : '')
       + '</div></div>';
   }
+  function planNewHtml(match) {
+    if (!planNew) return '<button class="po-btn-secondary" type="button" data-act="new" style="width:100%;margin-top:12px">+ New exercise</button>';
+    const d = planNew, day = d.day || (match ? match.id : state.filterDay);
+    const num = (key, label, attrs) => '<label>' + label + '<input type="number" data-new="' + key + '" value="' + escape(d[key]) + '" ' + attrs + '></label>';
+    return '<div class="po-plan-new">'
+      + '<label>Exercise name<input class="po-plan-text" type="text" data-new="name" maxlength="60" autocomplete="off" placeholder="e.g. Bulgarian split squat" value="' + escape(d.name) + '"></label>'
+      + '<label class="po-plan-check"><input type="checkbox" data-new="bw"' + (d.bw ? ' checked' : '') + '>Bodyweight (no weight to track)</label>'
+      + '<div class="po-plan-nums">'
+      + num('sets', 'Sets', 'inputmode="numeric" min="1" max="20" step="1"')
+      + num('reps', 'Reps', 'inputmode="numeric" min="1" max="100" step="1"')
+      + (d.bw ? '' : num('weight', 'Weight (' + unit() + ')', 'inputmode="decimal" min="0" step="any" placeholder="Optional"'))
+      + '</div>'
+      + '<label style="margin-top:10px">Keep it under<select class="po-ex-select" data-new="day">'
+      + state.days.map(x => '<option value="' + escape(x.id) + '"' + (x.id === day ? ' selected' : '') + '>' + escape(x.name) + '</option>').join('')
+      + '</select></label>'
+      + '<div class="po-plan-new-btns"><button class="po-btn-secondary" type="button" data-act="cancelnew">Close</button>'
+      + '<button class="po-btn-secondary" type="button" data-act="savenew">Add to plan</button></div></div>';
+  }
+  function blankPlanNew() { return { name: '', sets: '3', reps: '8', weight: '', bw: false, day: '' }; }
+  // Puts an exercise you've never done into the plan, and into your exercise list.
+  function savePlanNew(dk, dayId) {
+    const d = planNew, name = d.name.trim();
+    const sets = Math.round(parseFloat(d.sets)), reps = Math.round(parseFloat(d.reps));
+    const weight = d.bw || d.weight === '' ? 0 : parseFloat(d.weight);
+    if (!name) { alert('Enter a name for the exercise.'); return false; }
+    if (!(sets >= 1 && sets <= 20)) { alert('Sets must be between 1 and 20.'); return false; }
+    if (!(reps >= 1 && reps <= 100)) { alert('Reps must be between 1 and 100.'); return false; }
+    if (!(weight >= 0 && weight <= 2000)) { alert('Enter a valid weight, or leave it blank.'); return false; }
+    let ex = state.exercises.find(e => e.name.trim().toLowerCase() === name.toLowerCase());
+    const known = !!ex;
+    if (!ex) {
+      ex = { id: uid(), name, gym: 'both', day: dayId, bw: d.bw, startWeight: weight, repMin: reps, repMax: reps + 2, step: d.bw ? 1 : 2.5 };
+      state.exercises.push(ex);
+    }
+    const p = getPlan(dk);
+    p.items.push({ id: uid(), exId: ex.id, sets, reps, weight: ex.bw ? 0 : weight || ex.startWeight || 0 });
+    setPlan(dk, p);
+    planNew = Object.assign(blankPlanNew(), { day: d.day });
+    renderAll();
+    planMsg(known ? ex.name + ' was already in your exercises, so that one was added.' : ex.name + ' added to the plan and your exercises.');
+    return true;
+  }
   function planBodyHtml(dk, p) {
     const isToday = dk === wtDateKey(new Date());
     const split = splitForDay(dk);
@@ -2423,11 +2474,13 @@ img, video, canvas, svg { max-width: 100%; }
     const byDay = logsByDay();
     const past = Object.keys(byDay).filter(k => k !== dk).sort().reverse().slice(0, 30);
     return '<div class="po-plan-body">'
-      + '<label>Split<select class="po-ex-select" data-act="split">' + names.map(n => opt(n, n, n === split)).join('') + '</select></label>'
+      + '<label>Split<select class="po-ex-select" data-act="split">' + names.map(n => opt(n, n, !planNaming && n === split)).join('') + opt('__custom', 'Custom name…', planNaming) + '</select></label>'
+      + (planNaming ? '<label style="margin-top:10px">Workout name<input class="po-plan-text" type="text" data-act="name" maxlength="30" autocomplete="off" placeholder="e.g. Full body" value="' + escape(p.split) + '"></label>' : '')
       + (p.items.length ? '<div style="margin-top:12px">' + p.items.map((i, n) => planItemHtml(i, isToday, done[n])).join('') + '</div>' : '')
       + (state.exercises.length ? '<div class="po-plan-pick"><label>Add an exercise<select class="po-ex-select" data-pick="ex">'
         + group(match ? match.name : '', mine) + group(mine.length ? 'Other exercises' : 'Exercises', rest)
         + '</select></label><button class="po-btn-secondary" type="button" data-act="add">Add</button></div>' : '')
+      + planNewHtml(match)
       + (past.length ? '<div class="po-plan-pick"><label>Use a previous workout<select class="po-ex-select" data-pick="past">'
         + past.map(k => opt(k, fmtPastDate(k) + ' · ' + summarizeDay(byDay[k]).perEx.map(e => e.ex.name).join(', '))).join('')
         + '</select></label><button class="po-btn-secondary" type="button" data-act="copy">Use</button></div>'
@@ -2459,7 +2512,14 @@ img, video, canvas, svg { max-width: 100%; }
     const itemEl = b.closest('[data-item]'), p = getPlan(dk);
     const pick = name => { const el = dayEl.querySelector('[data-pick="' + name + '"]'); return el ? el.value : ''; };
     planMsg('');
-    if (act === 'toggle') { planOpen = planOpen === dk ? null : dk; renderPlan(); return; }
+    if (act === 'toggle') { openPlanDay(planOpen === dk ? null : dk); renderPlan(); return; }
+    if (act === 'new' || act === 'cancelnew') {
+      planNew = act === 'new' ? blankPlanNew() : null;
+      renderPlan();
+      if (planNew) $('planDays').querySelector('[data-new="name"]').focus();
+      return;
+    }
+    if (act === 'savenew') { savePlanNew(dk, dayEl.querySelector('[data-new="day"]').value); return; }
     if (act === 'remove') { p.items = p.items.filter(i => i.id !== itemEl.dataset.item); setPlan(dk, p); renderPlan(); return; }
     if (act === 'add') {
       const ex = exById(pick('ex'));
@@ -2487,9 +2547,34 @@ img, video, canvas, svg { max-width: 100%; }
       planMsg('Logged ' + ex.name + (ex.bw ? '' : ', ' + i.weight + unit()) + ' × ' + i.reps + '.');
     }
   });
+  $('planDays').addEventListener('input', e => {
+    const key = e.target.dataset.new;
+    if (key && key !== 'bw' && planNew) planNew[key] = e.target.value;
+  });
+  $('planDays').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.target.dataset.act === 'name') e.target.blur();
+    else if (e.target.dataset.new && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') {
+      e.target.closest('[data-day]').querySelector('[data-act="savenew"]').click();
+    }
+  });
   $('planDays').addEventListener('change', e => {
-    const dk = e.target.closest('[data-day]').dataset.day, p = getPlan(dk);
-    if (e.target.dataset.act === 'split') { p.split = e.target.value; setPlan(dk, p); renderAll(); return; }
+    const dayEl = e.target.closest('[data-day]'), dk = dayEl.dataset.day, p = getPlan(dk);
+    if (e.target.dataset.new) {
+      if (e.target.dataset.new === 'bw' && planNew) { planNew.bw = e.target.checked; renderPlan(); }
+      return;
+    }
+    if (e.target.dataset.act === 'name') {
+      p.split = e.target.value.trim(); setPlan(dk, p);
+      // no redraw, so a tap on another button straight after still lands
+      dayEl.querySelector('.po-plan-split').textContent = splitForDay(dk);
+      renderDayPill(); return;
+    }
+    if (e.target.dataset.act === 'split' && e.target.value === '__custom') {
+      planNaming = true; renderPlan();
+      $('planDays').querySelector('[data-act="name"]').focus(); return;
+    }
+    if (e.target.dataset.act === 'split') { planNaming = false; p.split = e.target.value; setPlan(dk, p); renderAll(); return; }
     const key = e.target.dataset.num;
     if (!key) return;
     const i = p.items.find(x => x.id === e.target.closest('[data-item]').dataset.item);
@@ -2501,7 +2586,7 @@ img, video, canvas, svg { max-width: 100%; }
     i[key] = v; e.target.value = v;
     setPlan(dk, p);  // no redraw, so a tap on "Log set" straight after still lands
   });
-  function showPlanWeek(n) { planWeek = Math.max(0, Math.min(PLAN_WEEKS - 1, n)); planOpen = null; planMsg(''); renderPlan(); }
+  function showPlanWeek(n) { planWeek = Math.max(0, Math.min(PLAN_WEEKS - 1, n)); openPlanDay(null); planMsg(''); renderPlan(); }
   $('planPrev').addEventListener('click', () => showPlanWeek(planWeek - 1));
   $('planNext').addEventListener('click', () => showPlanWeek(planWeek + 1));
   $('planCopyWeek').addEventListener('click', () => {

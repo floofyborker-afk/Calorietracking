@@ -111,7 +111,7 @@
 
 /* Foldables and phones: size pills by their content so labels, counts and
    the + button never overlap, and wrap when one row can't hold them all. */
-@media (max-width: 960px) {
+@media (max-width: 1280px) {
   .topbar { flex-wrap: wrap; }
   .topbar-pill, .topbar-water-wrap { flex: 1 1 auto; min-width: max-content; }
 }
@@ -193,6 +193,11 @@ body.topbar-modal-open {
     </a>
     <button class="topbar-water-add" id="topbarWaterAdd" aria-label="Log one drink" type="button">+</button>
   </div>
+  <a href="calories.html" class="topbar-pill" id="topbarCalories">
+    <span class="topbar-pill-dot"></span>
+    <span class="topbar-pill-label">CALORIES</span>
+    <span class="topbar-pill-count" id="topbarCaloriesCount">0</span>
+  </a>
   <a href="gym.html" class="topbar-pill" id="topbarGym">
     <span class="topbar-pill-dot"></span>
     <span class="topbar-pill-label">GYM</span>
@@ -280,6 +285,13 @@ body.topbar-modal-open {
     return { done, total };
   }
 
+  function getCaloriesToday() {
+    let log = [];
+    try { log = JSON.parse(localStorage.getItem('cal:log:' + activeDateKey())) || []; } catch (e) {}
+    if (!Array.isArray(log)) return 0;
+    return Math.round(log.reduce((sum, e) => sum + Math.max(0, Number(e && e.kcal) || 0), 0));
+  }
+
   function classifyStatus(done, total) {
     if (total === 0) return 'idle';
     if (done >= total) return 'good';
@@ -311,6 +323,7 @@ body.topbar-modal-open {
       s.total ? s.done + '/' + s.total : '0/0';
     document.getElementById('topbarWaterCount').textContent =
       w.total ? w.done + '/' + w.total : '0/0';
+    document.getElementById('topbarCaloriesCount').textContent = getCaloriesToday().toLocaleString('en-US');
 
     setPillStatus(goalsEl, classifyStatus(g.done, g.total));
     setPillStatus(stackEl, classifyStatus(s.done, s.total));
@@ -326,11 +339,15 @@ body.topbar-modal-open {
     };
   }
 
-  // Goals, Gym and Finance don't sync water or stack themselves, so do it
-  // here: otherwise the counts go stale and "+" builds on an old number.
+  // Pages only sync their own data, so sync what the other counts need
+  // here: otherwise they go stale and "+" builds on an old number.
   function startCountSync() {
     if (typeof window.initCloudSync !== 'function') return;
-    if (/\/(health|po-water)(\.html)?$/.test(window.location.pathname)) return;
+    const path = window.location.pathname;
+    if (!/\/calories(\.html)?$/.test(path)) {
+      window.initCloudSync({ appKey: 'calories', syncedPrefixes: ['cal:'], onApplied: render });
+    }
+    if (/\/(health|po-water)(\.html)?$/.test(path)) return;
     window.initCloudSync({
       appKey: 'health',
       syncedKeys: ['stack:items', 'stack:version', 'stack:low', 'po_water_v1'],
@@ -445,6 +462,7 @@ body.topbar-modal-open {
     // the page becomes visible (sync may have pulled in the background).
     window.addEventListener('storage', render);
     window.addEventListener('water-changed', render);
+    window.addEventListener('calories-changed', render);
     window.addEventListener('focus', render);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 

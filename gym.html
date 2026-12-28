@@ -801,6 +801,37 @@ img, video, canvas, svg { max-width: 100%; }
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* Workout plan */
+.po-plan-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.po-plan-range { font-size: 13px; font-weight: 600; color: var(--text-1); text-align: center; }
+.po-plan-day { border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,0.025); margin-bottom: 8px; }
+.po-plan-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 10px 12px;
+  background: none; border: none; color: var(--text-1); font-family: inherit; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.po-plan-date { flex: 0 0 92px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--text-2); }
+.po-plan-split { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.po-plan-sum { font-size: 12px; color: var(--text-2); }
+.po-plan-body { padding: 2px 12px 14px; }
+.po-plan-body label { display: block; font-size: 11px; color: var(--text-2); }
+.po-plan-item { padding: 10px 0; border-top: 1px solid var(--border); }
+.po-plan-item-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.po-plan-nums { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.po-plan-nums label { flex: 1; min-width: 0; }
+.po-plan-nums input {
+  display: block; width: 100%; margin-top: 3px; padding: 9px 8px;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: rgba(0,0,0,0.28);
+  color: var(--text-1); font-family: inherit; font-size: 16px;
+}
+.po-plan-pick { display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.po-plan-pick label { flex: 1; min-width: 0; }
+.po-plan-pick select, .po-plan-body > label select { display: block; width: 100%; margin-top: 3px; }
+.po-plan .po-btn-secondary { min-height: 42px; padding: 9px 14px; }
+.po-plan .po-btn-secondary:disabled { opacity: 0.4; cursor: default; }
+.po-plan-msg { margin: 8px 0 0; font-size: 12px; color: var(--text-2); }
+.po-plan-msg:empty { display: none; }
+
 /* Remove an exercise from a day's workout */
 .po-tw-del {
   flex: 0 0 auto; width: 40px; height: 40px; margin: -8px -8px -8px 0;
@@ -1570,6 +1601,19 @@ img, video, canvas, svg { max-width: 100%; }
       </div>
     </div>
 
+    <!-- Workout plan — split and planned sets for the coming days -->
+    <div class="po-sub-section po-plan" id="planSection">
+      <div class="po-sub-title">Workout plan</div>
+      <div class="po-plan-nav">
+        <button class="po-btn-secondary" id="planPrev" type="button" aria-label="Previous week">‹</button>
+        <div class="po-plan-range" id="planRange"></div>
+        <button class="po-btn-secondary" id="planNext" type="button" aria-label="Next week">›</button>
+      </div>
+      <div id="planDays"></div>
+      <button class="po-btn-secondary" id="planCopyWeek" type="button">Fill empty days from the week before</button>
+      <p class="po-plan-msg" id="planMsg" role="status"></p>
+    </div>
+
     <!-- Today's Workout — every set logged today, grouped by exercise.
          "Mark done" stamps the day so the past-workouts list shows it
          as a completed session. The volume here also feeds the
@@ -2035,7 +2079,7 @@ img, video, canvas, svg { max-width: 100%; }
     return (isRestName(name) ? 'REST DAY' : (name + ' DAY')).toUpperCase();
   }
   function renderDayPill() {
-    const split = todaySplit();
+    const split = { name: splitForDay(wtDateKey(new Date())) };
     $('dayPillDate').textContent = todayDateLabel();
     const splitEl = $('dayPillSplit');
     splitEl.textContent = splitLabel(split.name);
@@ -2080,6 +2124,7 @@ img, video, canvas, svg { max-width: 100%; }
     renderFilters(); renderSelect(); renderForm(); renderLastSet();
     renderRepsRow();
     renderRx(); renderStats(); renderSparkline(); renderHistory();
+    renderPlan();
     renderTodaysWorkout();
     renderPastWorkouts();
     // Pre-fill weight input with last logged weight (or starting weight)
@@ -2255,6 +2300,206 @@ img, video, canvas, svg { max-width: 100%; }
     }).join('');
   }
 
+  // ============================================================
+  // WORKOUT PLAN
+  // state.plans[YYYY-MM-DD] = { split?, items: [{ id, exId, sets, reps, weight }] }
+  // split is only stored when it differs from the rotation. Lives in the
+  // main state, so it syncs with everything else on this page.
+  // ============================================================
+  const PLAN_WEEKS = 4;
+  let planWeek = 0;                         // 0 = the 7 days starting today
+  let planOpen = wtDateKey(new Date());     // the expanded day
+  function addDays(dk, n) { const d = wtParseKey(dk); d.setDate(d.getDate() + n); return wtDateKey(d); }
+  function planDayKeys() {
+    const start = addDays(wtDateKey(new Date()), planWeek * 7);
+    return [0, 1, 2, 3, 4, 5, 6].map(i => addDays(start, i));
+  }
+  function rotationSplit(dk) {
+    const rot = state.splitRotation || [];
+    if (!rot.length) return '—';
+    const now = wtParseKey(wtDateKey(new Date()));
+    const diff = Math.round((wtParseKey(dk) - now) / 86400000);
+    return rot[((todaySplit().index + diff) % rot.length + rot.length) % rot.length];
+  }
+  function getPlan(dk) {
+    const p = (state.plans || {})[dk] || {};
+    const items = (Array.isArray(p.items) ? p.items : []).filter(i => i && state.exercises.some(e => e.id === i.exId));
+    return { split: p.split || '', items: items.map(i => Object.assign({}, i)) };
+  }
+  function splitForDay(dk) { return getPlan(dk).split || rotationSplit(dk); }
+  function setPlan(dk, p) {
+    const all = Object.assign({}, state.plans);
+    if (p.split && p.split.toLowerCase() === rotationSplit(dk).toLowerCase()) p.split = '';
+    if (p.split || p.items.length) all[dk] = p.split ? { split: p.split, items: p.items } : { items: p.items };
+    else delete all[dk];
+    const oldest = addDays(wtDateKey(new Date()), -14);
+    Object.keys(all).forEach(k => { if (k < oldest) delete all[k]; });
+    state.plans = all;
+    saveState();
+  }
+  function exById(id) { return state.exercises.find(e => e.id === id); }
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+  // A logged day as plan items: equal sets in a row become one item.
+  function workoutItems(dk) {
+    const sets = (logsByDay()[dk] || []).slice().sort((a, b) => a.log.date.localeCompare(b.log.date));
+    const order = [];
+    sets.forEach(({ ex }) => { if (order.indexOf(ex.id) < 0) order.push(ex.id); });
+    const items = [];
+    order.forEach(id => sets.filter(x => x.ex.id === id).forEach(({ log }) => {
+      const last = items[items.length - 1];
+      if (last && last.exId === id && last.weight === log.weight && last.reps === log.reps) last.sets++;
+      else items.push({ id: uid(), exId: id, sets: 1, reps: log.reps, weight: log.weight || 0 });
+    }));
+    return items;
+  }
+  // The split a set of exercises belongs to: the day most of them are filed under.
+  function splitOfItems(items) {
+    const n = {};
+    items.forEach(i => { const ex = exById(i.exId); if (ex && state.days.some(d => d.id === ex.day)) n[ex.day] = (n[ex.day] || 0) + 1; });
+    const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0];
+    return best ? dayName(best) : '';
+  }
+  // Sets logged today counted against each item in order.
+  function planProgress(items) {
+    const left = {};
+    const today = wtDateKey(new Date());
+    return items.map(i => {
+      if (left[i.exId] == null) left[i.exId] = (state.logs[i.exId] || []).filter(l => logDay(l) === today).length;
+      const done = Math.min(i.sets, left[i.exId]);
+      left[i.exId] -= done;
+      return done;
+    });
+  }
+
+  function planItemHtml(i, isToday, done) {
+    const ex = exById(i.exId);
+    const num = (key, label, val, attrs) => '<label>' + label + '<input type="number" data-num="' + key + '" value="' + val + '" ' + attrs + '></label>';
+    return '<div class="po-plan-item" data-item="' + escape(i.id) + '">'
+      + '<div class="po-plan-item-top"><span class="po-tw-row-name">' + escape(ex.name) + '</span>'
+      + (isToday ? '<span class="po-tw-row-meta">' + done + '/' + i.sets + ' logged</span>' : '')
+      + '<button class="po-tw-del" type="button" data-act="remove" style="margin:0" aria-label="Remove ' + escape(ex.name) + ' from the plan">×</button></div>'
+      + '<div class="po-plan-nums">'
+      + num('sets', 'Sets', i.sets, 'inputmode="numeric" min="1" max="20" step="1"')
+      + num('reps', 'Reps', i.reps, 'inputmode="numeric" min="1" max="100" step="1"')
+      + (ex.bw ? '' : num('weight', 'Weight (' + unit() + ')', i.weight, 'inputmode="decimal" min="0" step="any"'))
+      + (isToday ? '<button class="po-btn-secondary" type="button" data-act="log"' + (done >= i.sets ? ' disabled>Done' : '>Log set') + '</button>' : '')
+      + '</div></div>';
+  }
+  function planBodyHtml(dk, p) {
+    const isToday = dk === wtDateKey(new Date());
+    const split = splitForDay(dk);
+    const names = [];
+    [split].concat(state.splitRotation || [], state.days.map(d => d.name), ['Rest']).forEach(n => {
+      if (n && !names.some(x => x.toLowerCase() === n.toLowerCase())) names.push(n);
+    });
+    const done = isToday ? planProgress(p.items) : [];
+    const opt = (v, t, sel) => '<option value="' + escape(v) + '"' + (sel ? ' selected' : '') + '>' + escape(t) + '</option>';
+    // Exercises filed under this split first.
+    const match = state.days.find(d => d.name.toLowerCase() === split.toLowerCase());
+    const exOpt = e => opt(e.id, e.name + (e.gym === 'both' ? '' : ' (' + gymName(e.gym) + ')'));
+    const mine = state.exercises.filter(e => match && e.day === match.id);
+    const rest = state.exercises.filter(e => mine.indexOf(e) < 0);
+    const group = (label, list) => list.length ? '<optgroup label="' + escape(label) + '">' + list.map(exOpt).join('') + '</optgroup>' : '';
+    const byDay = logsByDay();
+    const past = Object.keys(byDay).filter(k => k !== dk).sort().reverse().slice(0, 30);
+    return '<div class="po-plan-body">'
+      + '<label>Split<select class="po-ex-select" data-act="split">' + names.map(n => opt(n, n, n === split)).join('') + '</select></label>'
+      + (p.items.length ? '<div style="margin-top:12px">' + p.items.map((i, n) => planItemHtml(i, isToday, done[n])).join('') + '</div>' : '')
+      + (state.exercises.length ? '<div class="po-plan-pick"><label>Add an exercise<select class="po-ex-select" data-pick="ex">'
+        + group(match ? match.name : '', mine) + group(mine.length ? 'Other exercises' : 'Exercises', rest)
+        + '</select></label><button class="po-btn-secondary" type="button" data-act="add">Add</button></div>' : '')
+      + (past.length ? '<div class="po-plan-pick"><label>Use a previous workout<select class="po-ex-select" data-pick="past">'
+        + past.map(k => opt(k, fmtPastDate(k) + ' · ' + summarizeDay(byDay[k]).perEx.map(e => e.ex.name).join(', '))).join('')
+        + '</select></label><button class="po-btn-secondary" type="button" data-act="copy">Use</button></div>'
+        : '<p class="po-plan-msg">Once you\'ve logged a workout, you can reuse it here.</p>')
+      + '</div>';
+  }
+  function renderPlan() {
+    const keys = planDayKeys(), today = wtDateKey(new Date());
+    $('planRange').textContent = (planWeek === 0 ? 'Next 7 days' : fmtPastDate(keys[0]) + ' – ' + fmtPastDate(keys[6]));
+    $('planPrev').disabled = planWeek === 0;
+    $('planNext').disabled = planWeek >= PLAN_WEEKS - 1;
+    $('planDays').innerHTML = keys.map(dk => {
+      const p = getPlan(dk), split = splitForDay(dk), open = dk === planOpen;
+      const n = p.items.map(i => i.exId).filter((id, i, a) => a.indexOf(id) === i).length;
+      return '<div class="po-plan-day" data-day="' + dk + '"><button class="po-plan-head" type="button" data-act="toggle" aria-expanded="' + open + '">'
+        + '<span class="po-plan-date">' + (dk === today ? 'TODAY' : fmtPastDate(dk)) + '</span>'
+        + '<span class="po-plan-split">' + escape(split) + '</span>'
+        + '<span class="po-plan-sum">' + (n ? plural(n, 'exercise') : isRestName(split) ? '' : 'Not planned') + '</span>'
+        + '<span aria-hidden="true">' + (open ? '▴' : '▾') + '</span></button>'
+        + (open ? planBodyHtml(dk, p) : '') + '</div>';
+    }).join('');
+  }
+  function planMsg(t) { $('planMsg').textContent = t; }
+
+  $('planDays').addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const dayEl = b.closest('[data-day]'), dk = dayEl.dataset.day, act = b.dataset.act;
+    const itemEl = b.closest('[data-item]'), p = getPlan(dk);
+    const pick = name => { const el = dayEl.querySelector('[data-pick="' + name + '"]'); return el ? el.value : ''; };
+    planMsg('');
+    if (act === 'toggle') { planOpen = planOpen === dk ? null : dk; renderPlan(); return; }
+    if (act === 'remove') { p.items = p.items.filter(i => i.id !== itemEl.dataset.item); setPlan(dk, p); renderPlan(); return; }
+    if (act === 'add') {
+      const ex = exById(pick('ex'));
+      if (!ex) return;
+      const logs = state.logs[ex.id] || [], rx = getRx(ex, logs);  // same advice as the "next session" card
+      const lastDay = logs.length ? logDay(logs[logs.length - 1]) : '';
+      p.items.push({ id: uid(), exId: ex.id, sets: logs.filter(l => logDay(l) === lastDay).length || 3,
+        reps: rx ? rx.reps : ex.repMin || 5, weight: ex.bw ? 0 : rx ? rx.weight : ex.startWeight || 0 });
+      setPlan(dk, p); renderPlan(); return;
+    }
+    if (act === 'copy') {
+      const items = workoutItems(pick('past'));
+      if (!items.length) return;
+      if (p.items.length && !confirm('Replace the exercises already planned for this day?')) return;
+      setPlan(dk, { split: splitOfItems(items) || p.split, items });
+      renderAll(); planMsg('Workout copied.'); return;
+    }
+    if (act === 'log') {
+      const i = p.items.find(x => x.id === itemEl.dataset.item), ex = i && exById(i.exId);
+      if (!ex) return;
+      if (!ex.bw && !(i.weight > 0)) { alert('Enter a weight.'); return; }
+      state.logs[ex.id] = (state.logs[ex.id] || []).concat({ weight: ex.bw ? 0 : i.weight, reps: i.reps, date: new Date().toISOString() });
+      saveState(); renderAll();
+      if (typeof wtRender === 'function') wtRender();
+      planMsg('Logged ' + ex.name + (ex.bw ? '' : ', ' + i.weight + unit()) + ' × ' + i.reps + '.');
+    }
+  });
+  $('planDays').addEventListener('change', e => {
+    const dk = e.target.closest('[data-day]').dataset.day, p = getPlan(dk);
+    if (e.target.dataset.act === 'split') { p.split = e.target.value; setPlan(dk, p); renderAll(); return; }
+    const key = e.target.dataset.num;
+    if (!key) return;
+    const i = p.items.find(x => x.id === e.target.closest('[data-item]').dataset.item);
+    if (!i) return;
+    let v = parseFloat(e.target.value);
+    if (key !== 'weight') v = Math.round(v);
+    const max = { sets: 20, reps: 100, weight: 2000 }[key];
+    if (!(v >= (key === 'weight' ? 0 : 1) && v <= max)) { e.target.value = i[key]; return; } // not valid: put it back
+    i[key] = v; e.target.value = v;
+    setPlan(dk, p);  // no redraw, so a tap on "Log set" straight after still lands
+  });
+  function showPlanWeek(n) { planWeek = Math.max(0, Math.min(PLAN_WEEKS - 1, n)); planOpen = null; planMsg(''); renderPlan(); }
+  $('planPrev').addEventListener('click', () => showPlanWeek(planWeek - 1));
+  $('planNext').addEventListener('click', () => showPlanWeek(planWeek + 1));
+  $('planCopyWeek').addEventListener('click', () => {
+    let n = 0;
+    planDayKeys().forEach(dk => {
+      if (getPlan(dk).items.length) return;
+      const from = addDays(dk, -7), before = getPlan(from);
+      const logged = workoutItems(from);
+      const items = logged.length ? logged : before.items.map(i => Object.assign(i, { id: uid() }));
+      if (!items.length) return;
+      setPlan(dk, { split: (logged.length && splitOfItems(logged)) || splitForDay(from), items });
+      n++;
+    });
+    renderAll();
+    planMsg(n ? 'Filled ' + plural(n, 'day') + '.' : 'Nothing to copy: no empty day here has a workout logged or planned a week earlier.');
+  });
+
   $('poTwDoneBtn').addEventListener('click', () => {
     const todayKey = wtDateKey(new Date());
     if (doneDays[todayKey]) {
@@ -2288,7 +2533,7 @@ img, video, canvas, svg { max-width: 100%; }
   // by name (case-insensitive) and the user hasn't manually picked one,
   // pre-select that day.
   (function autoSelectTodaySplit() {
-    const s = todaySplit();
+    const s = { name: splitForDay(wtDateKey(new Date())) };
     if (!s.name || isRestName(s.name) || state._userPickedDay) return;
     const match = state.days.find(d => d.name.toLowerCase() === s.name.toLowerCase());
     if (match) state.filterDay = match.id;

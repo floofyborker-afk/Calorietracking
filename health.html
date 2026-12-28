@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#050506">
 <meta name="color-scheme" content="dark">
-<title>Daily Stack — Customizable Template</title>
+<title>Daily Medication — Customizable Template</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="sync.js" defer></script>
 <script src="topbar.js" defer></script>
@@ -455,19 +455,19 @@ main {
 <body>
 
 <main>
-  <div class="section-title">Daily Stack</div>
+  <div class="section-title">Daily Medication</div>
 
   <div class="stack-card">
     <div class="stack-ticker" id="stackTicker">
       <span class="stack-ticker-dot"></span>
-      <span class="stack-ticker-label">STACK</span>
+      <span class="stack-ticker-label">MEDICATION</span>
       <span class="stack-ticker-sep">·</span>
       <span class="stack-ticker-msg" id="stackTickerMsg">All caught up — keep it rolling</span>
       <span class="stack-ticker-count" id="stackTickerCount">0/0</span>
     </div>
 
     <div class="stack-head">
-      <div class="sf-eyebrow">Daily stack</div>
+      <div class="sf-eyebrow">Daily medication</div>
       <div class="sf-title">Tap each as you take it</div>
       <div class="stack-progress-text" id="stackProgressText">— / — taken today · resets at 6 AM</div>
     </div>
@@ -479,7 +479,7 @@ main {
     <div id="stackGroups"></div>
 
     <div class="stack-add-wrap">
-      <div class="sf-eyebrow stack-add-label">Add to stack</div>
+      <div class="sf-eyebrow stack-add-label">Add medication</div>
       <div class="stack-add-row">
         <div class="stack-name-wrap">
           <input id="stackAddName" type="text" placeholder="Name (e.g. B-complex)" class="stack-input" autocomplete="off" spellcheck="false" />
@@ -716,7 +716,7 @@ main {
         row.className = 'stack-item' + (isTaken ? ' taken' : '') + (isMissed ? ' missed' : '');
 
         let tagHtml = '';
-        if (item.tag === 'stack') tagHtml = '<span class="stack-item-tag tag-stack">stack</span>';
+        if (item.tag === 'stack') tagHtml = '<span class="stack-item-tag tag-stack">medication</span>';
         else if (item.tag === 'not-ordered') tagHtml = '<span class="stack-item-tag tag-not-ordered">not ordered</span>';
 
         row.innerHTML = `
@@ -737,7 +737,7 @@ main {
     });
 
     if (groupsEl.children.length === 0) {
-      groupsEl.innerHTML = `<div class="stack-window-empty">No items yet — add one below to start your stack.</div>`;
+      groupsEl.innerHTML = `<div class="stack-window-empty">No items yet — add one below to start your medication list.</div>`;
     }
 
     // Sync ticker after every render

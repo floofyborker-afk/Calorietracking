@@ -2552,6 +2552,12 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     saveState();
   }
   function exById(id) { return state.exercises.find(e => e.id === id); }
+  function liftItem(ex) {
+    const logs = state.logs[ex.id] || [], rx = getRx(ex, logs);  // same advice as the "next session" card
+    const lastDay = logs.length ? logDay(logs[logs.length - 1]) : '';
+    return { id: uid(), exId: ex.id, sets: logs.filter(l => logDay(l) === lastDay).length || 3,
+      reps: rx ? rx.reps : ex.repMin || 5, weight: ex.bw ? 0 : rx ? rx.weight : ex.startWeight || 0, rest: restOf({ exId: ex.id }) };
+  }
   function cardioItem(ex, v) {
     v = v || cardioStart(ex);
     return { id: uid(), exId: ex.id, sets: 1, reps: 0, weight: 0, rest: 0, mins: v.mins, speed: v.speed, incline: v.incline };
@@ -2631,9 +2637,12 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const ex = exById(i.exId);
     const run = supersetOf(items, i.id), inRun = run.length > 1, first = run[0] === i, last = run[run.length - 1] === i;
     const choices = ex.cardio ? [] : supersetChoices(items, i), linked = i.ss ? items[items.indexOf(i) + 1].id : '';
-    const pair = choices.length ? '<label>Superset with<select class="po-ex-select" data-ss>'
+    const pairOpt = (v, e) => '<option value="' + escape(v) + '"' + (v === linked ? ' selected' : '') + '>' + escape(e.name) + '</option>';
+    const others = ex.cardio ? [] : state.exercises.filter(e => !e.cardio && !items.some(x => x.exId === e.id));
+    const pair = choices.length || others.length ? '<label>Superset with<select class="po-ex-select" data-ss>'
       + '<option value="">' + (inRun && last ? 'Nothing more' : 'None') + '</option>'
-      + choices.map(x => '<option value="' + escape(x.id) + '"' + (x.id === linked ? ' selected' : '') + '>' + escape(exById(x.exId).name) + '</option>').join('')
+      + (choices.length ? '<optgroup label="In this workout">' + choices.map(x => pairOpt(x.id, exById(x.exId))).join('') + '</optgroup>' : '')
+      + (others.length ? '<optgroup label="Add to this workout">' + others.map(e => pairOpt('new:' + e.id, e)).join('') + '</optgroup>' : '')
       + '</select></label>' : '';
     const num = (key, label, val, attrs) => '<label>' + label + '<input type="number" data-num="' + key + '" value="' + val + '" ' + attrs + '></label>';
     return '<div class="po-plan-item' + (inRun ? ' ss' + (first ? '' : ' ss-cont') : '') + '" data-item="' + escape(i.id) + '">'
@@ -2776,10 +2785,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       const ex = exById(pick('ex'));
       if (!ex) return;
       if (ex.cardio) { p.items.push(cardioItem(ex)); setPlan(dk, p); renderPlan(); return; }
-      const logs = state.logs[ex.id] || [], rx = getRx(ex, logs);  // same advice as the "next session" card
-      const lastDay = logs.length ? logDay(logs[logs.length - 1]) : '';
-      p.items.push({ id: uid(), exId: ex.id, sets: logs.filter(l => logDay(l) === lastDay).length || 3,
-        reps: rx ? rx.reps : ex.repMin || 5, weight: ex.bw ? 0 : rx ? rx.weight : ex.startWeight || 0, rest: restOf({ exId: ex.id }) });
+      p.items.push(liftItem(ex));
       setPlan(dk, p); renderPlan(); return;
     }
     if (act === 'copy') {
@@ -2825,7 +2831,16 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       return;
     }
     if (e.target.dataset.ss != null) {
-      linkSuperset(p.items, e.target.closest('[data-item]').dataset.item, e.target.value);
+      const id = e.target.closest('[data-item]').dataset.item;
+      let other = e.target.value;
+      if (other.startsWith('new:')) {  // not in this workout yet: add it, with matching sets
+        const ex = exById(other.slice(4));
+        if (!ex) return;
+        const item = Object.assign(liftItem(ex), { sets: p.items.find(i => i.id === id).sets });
+        p.items.push(item);
+        other = item.id;
+      }
+      linkSuperset(p.items, id, other);
       setPlan(dk, p); renderAll(); return;
     }
     if (e.target.dataset.act === 'name') {

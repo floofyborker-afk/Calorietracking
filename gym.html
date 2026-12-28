@@ -801,6 +801,20 @@ img, video, canvas, svg { max-width: 100%; }
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* Remove an exercise from a day's workout */
+.po-tw-del {
+  flex: 0 0 auto; width: 40px; height: 40px; margin: -8px -8px -8px 0;
+  background: transparent; border: none; border-radius: 10px;
+  color: var(--text-3); font-size: 20px; line-height: 1; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.po-tw-del:hover { color: var(--bad); }
+.po-tw-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.po-tw-row { gap: 8px; }
+.po-tw-past-ex {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px;
+  font-size: 12px; color: var(--text-3);
+}
 .po-tw-empty {
   text-align: center; padding: 14px 0;
   font-size: 12px; color: var(--text-3); font-style: italic;
@@ -1461,8 +1475,11 @@ img, video, canvas, svg { max-width: 100%; }
         <button class="po-btn-icon" id="addExBtn" title="Add exercise" aria-label="Add">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         </button>
-        <button class="po-btn-icon" id="editExBtn" title="Edit / delete" aria-label="Edit">
+        <button class="po-btn-icon" id="editExBtn" title="Edit exercise" aria-label="Edit exercise">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
+        </button>
+        <button class="po-btn-icon" id="delExBtn" title="Delete exercise" aria-label="Delete exercise">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
         </button>
       </div>
       <div class="po-no-ex" id="noExMsg" style="display:none">No exercises here yet. Tap <strong>+</strong> to add one.</div>
@@ -1739,7 +1756,7 @@ img, video, canvas, svg { max-width: 100%; }
         if (found >= 0) idx = found;
       }
       s.splitAnchor = {
-        date: (CONFIG.splitAnchor && CONFIG.splitAnchor.date) || new Date().toISOString().slice(0, 10),
+        date: (CONFIG.splitAnchor && CONFIG.splitAnchor.date) || wtDateKey(new Date()),
         index: idx
       };
     }
@@ -1834,11 +1851,11 @@ img, video, canvas, svg { max-width: 100%; }
     const logBtn = $('logBtn');
     if (!f.length) {
       sel.innerHTML = '<option>—</option>';
-      sel.disabled = true; editBtn.disabled = true; logBtn.disabled = true;
+      sel.disabled = true; editBtn.disabled = true; $('delExBtn').disabled = true; logBtn.disabled = true;
       noMsg.style.display = 'block'; state.currentEx = null;
       return;
     }
-    sel.disabled = false; editBtn.disabled = false; logBtn.disabled = false;
+    sel.disabled = false; editBtn.disabled = false; $('delExBtn').disabled = false; logBtn.disabled = false;
     noMsg.style.display = 'none';
     if (!f.find(e => e.id === state.currentEx)) state.currentEx = f[0].id;
     sel.innerHTML = f.map(e => {
@@ -2097,11 +2114,38 @@ img, video, canvas, svg { max-width: 100%; }
   }
   let doneDays = loadDoneDays();
 
+  // Local calendar day a set was logged on (dates are stored in UTC).
+  function logDay(l) { return wtDateKey(new Date(l.date)); }
+
+  // Take one exercise out of one day's workout. The exercise itself and
+  // its sets from other days stay.
+  function removeFromDay(exId, dk) {
+    const ex = state.exercises.find(e => e.id === exId);
+    const logs = state.logs[exId] || [];
+    const keep = logs.filter(l => logDay(l) !== dk);
+    const n = logs.length - keep.length;
+    if (!ex || !n) return;
+    const when = dk === wtDateKey(new Date()) ? "today's workout" : fmtPastDate(dk);
+    if (!confirm('Remove "' + ex.name + '" from ' + when + '? This deletes the ' + (n === 1 ? 'set' : n + ' sets') + ' you logged that day.')) return;
+    if (keep.length) state.logs[exId] = keep; else delete state.logs[exId];
+    saveState();
+    if (doneDays[dk] && !logsByDay()[dk]) { delete doneDays[dk]; saveDoneDays(doneDays); }
+    renderAll();
+    if (typeof wtRender === 'function') wtRender();
+  }
+  function removeBtn(ex, dk) {
+    return '<button class="po-tw-del" type="button" data-ex="' + escape(ex.id) + '" data-day="' + dk + '" aria-label="Remove ' + escape(ex.name) + '">×</button>';
+  }
+  ['poTwList', 'poTwPastBody'].forEach(id => $(id).addEventListener('click', e => {
+    const b = e.target.closest('.po-tw-del');
+    if (b) removeFromDay(b.dataset.ex, b.dataset.day);
+  }));
+
   function logsByDay() {
     const byDay = {};
     state.exercises.forEach(ex => {
       (state.logs[ex.id] || []).forEach(l => {
-        const dk = l.date.slice(0, 10);
+        const dk = logDay(l);
         if (!byDay[dk]) byDay[dk] = [];
         byDay[dk].push({ ex, log: l });
       });
@@ -2164,6 +2208,7 @@ img, video, canvas, svg { max-width: 100%; }
         return '<li class="po-tw-row">'
           + '<span class="po-tw-row-name">' + escape(e.ex.name) + '</span>'
           + '<span class="po-tw-row-meta">' + meta + '</span>'
+          + removeBtn(e.ex, todayKey)
           + '</li>';
       }).join('');
     }
@@ -2193,8 +2238,10 @@ img, video, canvas, svg { max-width: 100%; }
     body.innerHTML = past.slice(0, 30).map(([dk, sets]) => {
       const sum = summarizeDay(sets);
       const isDone = !!doneDays[dk];
-      const exNames = sum.perEx.map(e => e.ex.name).slice(0, 3).join(', ')
-        + (sum.perEx.length > 3 ? '…' : '');
+      const exRows = sum.perEx.map(e =>
+        '<div class="po-tw-past-ex"><span class="po-tw-row-name">' + escape(e.ex.name) + '</span>'
+        + '<span class="po-tw-row-meta">' + e.sets.length + ' set' + (e.sets.length === 1 ? '' : 's') + '</span>'
+        + removeBtn(e.ex, dk) + '</div>').join('');
       return '<div class="po-tw-past-day">'
         + '<div class="po-tw-past-day-h">'
         +   '<span class="po-tw-past-day-date">' + fmtPastDate(dk) + '</span>'
@@ -2203,9 +2250,7 @@ img, video, canvas, svg { max-width: 100%; }
         +     (isDone ? ' <span class="po-tw-past-day-done">DONE</span>' : '')
         +   '</span>'
         + '</div>'
-        + '<div class="po-tw-past-day-summary" style="margin-top:6px; font-size:11px; color:var(--text-3);">'
-        +   escape(exNames)
-        + '</div>'
+        + exRows
         + '</div>';
     }).join('');
   }
@@ -2388,16 +2433,23 @@ img, video, canvas, svg { max-width: 100%; }
     $('exModalBg').classList.remove('show');
     renderAll();
   });
+  // Delete an exercise completely. Returns false if the user backs out.
+  function deleteExercise(ex) {
+    if (!ex) return false;
+    const n = (state.logs[ex.id] || []).length;
+    if (!confirm('Delete "' + ex.name + '"' + (n ? ' and its ' + (n === 1 ? 'logged set' : n + ' logged sets') + ', including past workouts' : '') + '? This cannot be undone.')) return false;
+    state.exercises = state.exercises.filter(e => e.id !== ex.id);
+    delete state.logs[ex.id];
+    if (state.currentEx === ex.id) state.currentEx = null;
+    saveState(); renderAll();
+    if (typeof wtRender === 'function') wtRender();
+    return true;
+  }
+  $('delExBtn').addEventListener('click', () => deleteExercise(getCurrentEx()));
   $('exDelete').addEventListener('click', () => {
-    if (!editingExId) return;
-    if (!confirm('Delete this exercise and all its logs?')) return;
-    state.exercises = state.exercises.filter(e => e.id !== editingExId);
-    delete state.logs[editingExId];
-    if (state.currentEx === editingExId) state.currentEx = null;
+    if (!deleteExercise(state.exercises.find(e => e.id === editingExId))) return;
     editingExId = null;
-    saveState();
     $('exModalBg').classList.remove('show');
-    renderAll();
   });
 
   // ============================================================
@@ -2490,7 +2542,7 @@ img, video, canvas, svg { max-width: 100%; }
     if (newTodayIdx >= cleaned.length) newTodayIdx = 0;
     state.splitRotation = cleaned;
     state.splitAnchor = {
-      date: new Date().toISOString().slice(0, 10),
+      date: wtDateKey(new Date()),
       index: newTodayIdx
     };
     saveState();
@@ -2823,7 +2875,7 @@ img, video, canvas, svg { max-width: 100%; }
         // Still count volume / sessions even for bodyweight + sparse exercises
         logs.forEach(l => {
           if (new Date(l.date) >= start) {
-            workoutDays.add(l.date.slice(0, 10));
+            workoutDays.add(logDay(l));
             totalVolumeInWindow += (l.weight || 0) * (l.reps || 0);
           }
         });
@@ -2832,7 +2884,7 @@ img, video, canvas, svg { max-width: 100%; }
       const inWin  = logs.filter(l => new Date(l.date) >= start);
       const before = logs.filter(l => new Date(l.date) < start);
       inWin.forEach(l => {
-        workoutDays.add(l.date.slice(0, 10));
+        workoutDays.add(logDay(l));
         totalVolumeInWindow += (l.weight || 0) * (l.reps || 0);
       });
       if (!inWin.length || !before.length) return;

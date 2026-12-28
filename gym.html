@@ -830,6 +830,9 @@ img, video, canvas, svg { max-width: 100%; }
 .po-plan-body .po-plan-check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 .po-plan-new-btns { display: flex; gap: 8px; margin-top: 12px; }
 .po-plan-new-btns button { flex: 1; }
+.po-plan-item.ss { border-left: 3px solid #6ee7b7; padding-left: 10px; }
+.po-plan-item.ss-cont { border-top: none; }
+.po-plan-ss { font-size: 11px; font-weight: 700; color: #6ee7b7; margin-bottom: 6px; }
 .po-plan-rest { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
 .po-plan-rest label { flex: 1; min-width: 0; }
 .po-plan-rest select { display: block; width: 100%; margin-top: 3px; }
@@ -1576,7 +1579,9 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
         </div>
       </div>
       <div class="po-plan-nums" id="cardioGrid" style="display:none;margin:0 0 14px"></div>
+      <label class="po-rest-check" id="ssRow" style="margin:0 0 10px"><input type="checkbox" id="ssCheck">Superset: rest after the next exercise</label>
       <button class="po-btn-primary" id="logBtn">Log set</button>
+      <p class="po-plan-msg" id="logMsg" role="status"></p>
     </div>
 
     <!-- Rest timer — the countdown itself shows in #restBar -->
@@ -2015,6 +2020,9 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const cardio = !!(ex && ex.cardio);
     grid.style.display = cardio ? 'none' : '';
     $('cardioGrid').style.display = cardio ? '' : 'none';
+    // A superset planned for today runs its own rest, so there's nothing to tick.
+    const planned = ex && todayItem(ex);
+    $('ssRow').style.display = !ex || cardio || (planned && supersetOf(getPlan(wtDateKey(new Date())).items, planned.id).length > 1) ? 'none' : '';
     $('logTitle').textContent = cardio ? "Log today's session" : "Log today's top set";
     $('logBtn').textContent = cardio ? 'Log session' : 'Log set';
     $('bestSetLabel').textContent = cardio ? 'Furthest' : 'Best set';
@@ -2145,7 +2153,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     wrap.innerHTML = logs.slice(0, 12).map((l, i) => {
       const d = new Date(l.date);
       const dStr = (d.getMonth() + 1) + '/' + d.getDate();
-      const setStr = setText1(ex, l);
+      const setStr = setText1(ex, l) + (l.ss ? ' · superset' : '');
       const realIdx = logs.length - 1 - i; // since we reversed
       return '<div class="po-hist-row">'
         + '<div class="po-hist-date">' + dStr + '</div>'
@@ -2425,7 +2433,9 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
 
   // ============================================================
   // WORKOUT PLAN
-  // state.plans[YYYY-MM-DD] = { split?, items: [{ id, exId, sets, reps, weight, rest }] }
+  // state.plans[YYYY-MM-DD] = { split?, items: [{ id, exId, sets, reps, weight, rest, ss? }] }
+  // ss: this exercise is a superset with the one after it. A run of them shares
+  // one rest, taken from the last exercise in the run.
   // Treadmill items also have mins, speed and incline.
   // split is only stored when it differs from the rotation. Lives in the
   // main state, so it syncs with everything else on this page.
@@ -2465,8 +2475,70 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
   }
   function getPlan(dk) {
     const p = (state.plans || {})[dk] || {};
-    const items = (Array.isArray(p.items) ? p.items : []).filter(i => i && state.exercises.some(e => e.id === i.exId));
-    return { split: p.split || '', items: items.map(i => Object.assign({}, i)) };
+    const items = [];
+    (Array.isArray(p.items) ? p.items : []).forEach(i => {
+      if (!i) return;
+      if (state.exercises.some(e => e.id === i.exId)) items.push(Object.assign({}, i));
+      else if (!i.ss && items.length) delete items[items.length - 1].ss;  // its partner was deleted
+    });
+    items.forEach((i, n) => {
+      const next = items[n + 1];
+      if (i.ss && (!next || exById(i.exId).cardio || exById(next.exId).cardio)) delete i.ss;
+    });
+    return { split: p.split || '', items };
+  }
+  // The run of superset exercises an item belongs to (just itself if none).
+  function supersetOf(items, id) {
+    let a = items.findIndex(i => i.id === id), b = a;
+    if (a < 0) return [];
+    while (a > 0 && items[a - 1].ss) a--;
+    while (items[b].ss && b < items.length - 1) b++;
+    return items.slice(a, b + 1);
+  }
+  function takeItem(items, id) {
+    const n = items.findIndex(i => i.id === id), it = items[n];
+    if (n > 0 && !it.ss) delete items[n - 1].ss;
+    items.splice(n, 1);
+    return it;
+  }
+  // Exercises this item could be paired with: lifts not already in its superset.
+  function supersetChoices(items, i) {
+    const run = supersetOf(items, i.id), next = i.ss ? items[items.indexOf(i) + 1] : null;
+    return items.filter(x => x === next || (!exById(x.exId).cardio && !run.some(y => y.exId === x.exId)));
+  }
+  function linkSuperset(items, id, otherId) {
+    const i = items.find(x => x.id === id);
+    delete i.ss;
+    if (!otherId || !items.some(x => x.id === otherId)) return;
+    const other = takeItem(items, otherId);
+    delete other.ss;
+    other.rest = Math.max(restOf(i), restOf(other));
+    items.splice(items.indexOf(i) + 1, 0, other);
+    i.ss = true;
+  }
+  // The planned item today's next set of an exercise counts towards.
+  function todayItem(ex) {
+    const items = getPlan(wtDateKey(new Date())).items, done = planProgress(items);
+    const mine = items.filter(i => i.exId === ex.id);
+    return mine.find(i => done[items.indexOf(i)] < i.sets) || mine[mine.length - 1];
+  }
+  // Call once a set is saved. In a superset, rest only starts when every
+  // exercise has done the round. Returns the exercise to do first, if any.
+  function restAfterSet(ex, item, plainRest) {
+    const items = getPlan(wtDateKey(new Date())).items;
+    const run = item ? supersetOf(items, item.id) : [];
+    const waiting = ssPending; ssPending = null;
+    if (run.length < 2) {
+      if (waiting) autoRest(Math.max(plainRest, waiting.secs), waiting.names + ' + ' + ex.name);
+      else autoRest(plainRest, ex.name);
+      return '';
+    }
+    const done = planProgress(items), count = i => done[items.indexOf(i)];
+    const at = run.findIndex(i => i.id === item.id), round = count(run[at]);
+    const next = run.slice(at + 1).concat(run.slice(0, at)).find(i => count(i) < Math.min(i.sets, round));
+    if (next) { autoRest(0); return exById(next.exId).name; }
+    autoRest(restOf(run[run.length - 1]), run.map(i => exById(i.exId).name).join(' + '));
+    return '';
   }
   function splitForDay(dk) { return getPlan(dk).split || rotationSplit(dk); }
   function setPlan(dk, p) {
@@ -2509,6 +2581,25 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       if (last && last.exId === id && last.weight === log.weight && last.reps === log.reps) last.sets++;
       else items.push({ id: uid(), exId: id, sets: 1, reps: log.reps, weight: log.weight || 0, rest: restFor(id) });
     }));
+    // Supersets planned that day stay paired. Each exercise becomes one item,
+    // using its heaviest set, so the rounds line up.
+    const plan = getPlan(dk).items;
+    plan.forEach((p, n) => {
+      if (!p.ss || (n && plan[n - 1].ss)) return;  // only the first of each run
+      const run = supersetOf(plan, p.id).filter(i => items.some(x => x.exId === i.exId));
+      if (run.length < 2) return;
+      const at = Math.min.apply(null, run.map(i => items.findIndex(x => x.exId === i.exId)));
+      const made = run.map((i, k) => {
+        const mine = items.filter(x => x.exId === i.exId);
+        const top = mine.reduce((a, b) => b.weight > a.weight || (b.weight === a.weight && b.reps > a.reps) ? b : a);
+        const one = Object.assign({}, top, { sets: Math.min(20, mine.reduce((t, x) => t + x.sets, 0)) });
+        if (k < run.length - 1) one.ss = true;
+        return one;
+      });
+      const others = items.filter(x => !run.some(i => i.exId === x.exId));
+      others.splice(at, 0, ...made);
+      items.splice(0, items.length, ...others);
+    });
     return items;
   }
   // The split a set of exercises belongs to: the day most of them are filed under.
@@ -2530,10 +2621,23 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     });
   }
 
-  function planItemHtml(i, isToday, done) {
+  function supersetHint(run, items, done) {
+    const left = run.filter(i => done[items.indexOf(i)] < i.sets);
+    if (!left.length) return 'Superset done';
+    const next = left.reduce((a, b) => done[items.indexOf(b)] < done[items.indexOf(a)] ? b : a);
+    return 'Next: ' + exById(next.exId).name + ', set ' + (done[items.indexOf(next)] + 1) + ' of ' + next.sets;
+  }
+  function planItemHtml(i, isToday, done, items, allDone) {
     const ex = exById(i.exId);
+    const run = supersetOf(items, i.id), inRun = run.length > 1, first = run[0] === i, last = run[run.length - 1] === i;
+    const choices = ex.cardio ? [] : supersetChoices(items, i), linked = i.ss ? items[items.indexOf(i) + 1].id : '';
+    const pair = choices.length ? '<label>Superset with<select class="po-ex-select" data-ss>'
+      + '<option value="">' + (inRun && last ? 'Nothing more' : 'None') + '</option>'
+      + choices.map(x => '<option value="' + escape(x.id) + '"' + (x.id === linked ? ' selected' : '') + '>' + escape(exById(x.exId).name) + '</option>').join('')
+      + '</select></label>' : '';
     const num = (key, label, val, attrs) => '<label>' + label + '<input type="number" data-num="' + key + '" value="' + val + '" ' + attrs + '></label>';
-    return '<div class="po-plan-item" data-item="' + escape(i.id) + '">'
+    return '<div class="po-plan-item' + (inRun ? ' ss' + (first ? '' : ' ss-cont') : '') + '" data-item="' + escape(i.id) + '">'
+      + (inRun && first ? '<div class="po-plan-ss">SUPERSET' + (isToday ? ' · ' + escape(supersetHint(run, items, allDone)) : '') + '</div>' : '')
       + '<div class="po-plan-item-top"><span class="po-tw-row-name">' + escape(ex.name) + '</span>'
       + (isToday ? '<span class="po-tw-row-meta">' + done + '/' + i.sets + ' logged</span>' : '')
       + '<button class="po-tw-del" type="button" data-act="remove" style="margin:0" aria-label="Remove ' + escape(ex.name) + ' from the plan">×</button></div>'
@@ -2545,7 +2649,8 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       + num('sets', 'Sets', i.sets, 'inputmode="numeric" min="1" max="20" step="1"')
       + num('reps', 'Reps', i.reps, 'inputmode="numeric" min="1" max="100" step="1"')
       + (ex.bw ? '' : num('weight', 'Weight (' + unit() + ')', i.weight, 'inputmode="decimal" min="0" step="any"'))
-      + '</div><div class="po-plan-rest"><label>Rest between sets<select class="po-ex-select" data-num="rest">' + restOptions(restOf(i), true) + '</select></label>'
+      + '</div>' + (last && pair ? '<div class="po-plan-rest">' + pair + '</div>' : '')
+      + '<div class="po-plan-rest">' + (!last ? pair : '<label>' + (inRun ? 'Rest after each round' : 'Rest between sets') + '<select class="po-ex-select" data-num="rest">' + restOptions(restOf(i), true) + '</select></label>')
       + (isToday ? '<button class="po-btn-secondary" type="button" data-act="log"' + (done >= i.sets ? ' disabled>Done' : '>Log set') + '</button>' : '')
       + '</div></div>');
   }
@@ -2621,7 +2726,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     return '<div class="po-plan-body">'
       + '<label>Split<select class="po-ex-select" data-act="split">' + names.map(n => opt(n, n, !planNaming && n === split)).join('') + opt('__custom', 'Custom name…', planNaming) + '</select></label>'
       + (planNaming ? '<label style="margin-top:10px">Workout name<input class="po-plan-text" type="text" data-act="name" maxlength="30" autocomplete="off" placeholder="e.g. Full body" value="' + escape(p.split) + '"></label>' : '')
-      + (p.items.length ? '<div style="margin-top:12px">' + p.items.map((i, n) => planItemHtml(i, isToday, done[n])).join('') + '</div>' : '')
+      + (p.items.length ? '<div style="margin-top:12px">' + p.items.map((i, n) => planItemHtml(i, isToday, done[n], p.items, done)).join('') + '</div>' : '')
       + (state.exercises.length ? '<div class="po-plan-pick"><label>Add an exercise<select class="po-ex-select" data-pick="ex">'
         + group(match ? match.name : '', mine) + group(mine.length ? 'Other exercises' : 'Exercises', rest)
         + '</select></label><button class="po-btn-secondary" type="button" data-act="add">Add</button></div>' : '')
@@ -2665,7 +2770,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
       return;
     }
     if (act === 'savenew') { savePlanNew(dk, dayEl.querySelector('[data-new="day"]').value); return; }
-    if (act === 'remove') { p.items = p.items.filter(i => i.id !== itemEl.dataset.item); setPlan(dk, p); renderPlan(); return; }
+    if (act === 'remove') { takeItem(p.items, itemEl.dataset.item); setPlan(dk, p); renderPlan(); return; }
     if (act === 'treadmill') { const ex = treadmill(); p.items.push(cardioItem(ex)); setPlan(dk, p); renderAll(); return; }
     if (act === 'add') {
       const ex = exById(pick('ex'));
@@ -2692,11 +2797,14 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
         saveState(); renderAll(); planMsg('Logged ' + ex.name + ', ' + cardioText(i) + '.'); return;
       }
       if (!ex.bw && !(i.weight > 0)) { alert('Enter a weight.'); return; }
-      state.logs[ex.id] = (state.logs[ex.id] || []).concat({ weight: ex.bw ? 0 : i.weight, reps: i.reps, date: new Date().toISOString() });
+      const item = todayItem(ex), log = { weight: ex.bw ? 0 : i.weight, reps: i.reps, date: new Date().toISOString() };
+      if (ssPending || supersetOf(p.items, item.id).length > 1) log.ss = true;
+      state.logs[ex.id] = (state.logs[ex.id] || []).concat(log);
       saveState(); renderAll();
       if (typeof wtRender === 'function') wtRender();
-      autoRest(restOf(i), ex.name);
-      planMsg('Logged ' + ex.name + (ex.bw ? '' : ', ' + i.weight + unit()) + ' × ' + i.reps + '.');
+      const next = restAfterSet(ex, item, restOf(i));
+      $('logMsg').textContent = '';
+      planMsg('Logged ' + ex.name + (ex.bw ? '' : ', ' + i.weight + unit()) + ' × ' + i.reps + '.' + (next ? ' Superset: ' + next + ' next, then rest.' : ''));
     }
   });
   $('planDays').addEventListener('input', e => {
@@ -2715,6 +2823,10 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     if (e.target.dataset.new) {
       if (e.target.dataset.new === 'bw' && planNew) { planNew.bw = e.target.checked; renderPlan(); }
       return;
+    }
+    if (e.target.dataset.ss != null) {
+      linkSuperset(p.items, e.target.closest('[data-item]').dataset.item, e.target.value);
+      setPlan(dk, p); renderAll(); return;
     }
     if (e.target.dataset.act === 'name') {
       p.split = e.target.value.trim(); setPlan(dk, p);
@@ -2927,6 +3039,7 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     p.classList.add('active');
     $('repsRow').dataset.value = p.dataset.v;
   });
+  let ssPending = null;  // a set logged as a superset, waiting for its partner
   $('logBtn').addEventListener('click', () => {
     const ex = getCurrentEx();
     if (!ex) return;
@@ -2944,14 +3057,24 @@ body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom
     const w = ex.bw ? 0 : (parseFloat($('weightInput').value) || 0);
     if (!ex.bw && w <= 0) { alert('Enter a weight.'); return; }
     // The rest planned for this exercise today, if there is one.
-    const today = getPlan(wtDateKey(new Date())).items, done = planProgress(today);
-    const mine = today.filter(i => i.exId === ex.id);
-    const item = mine.find(i => done[today.indexOf(i)] < i.sets) || mine[mine.length - 1];
-    autoRest(item ? restOf(item) : ex.rest != null ? ex.rest : restPrefs.secs, ex.name);
+    const item = todayItem(ex);
+    const inRun = !!item && supersetOf(getPlan(wtDateKey(new Date())).items, item.id).length > 1;
+    const secs = item ? restOf(item) : ex.rest != null ? ex.rest : restPrefs.secs;
+    const hold = !inRun && $('ssCheck').checked, isSs = inRun || hold || !!ssPending;
     const arr = state.logs[ex.id] || [];
-    arr.push({ weight: w, reps: reps, date: new Date().toISOString() });
+    arr.push(Object.assign({ weight: w, reps: reps, date: new Date().toISOString() }, isSs ? { ss: true } : {}));
     state.logs[ex.id] = arr;
     saveState(); renderAll();
+    $('ssCheck').checked = false;
+    $('logMsg').textContent = '';
+    if (hold) {
+      ssPending = ssPending ? { secs: Math.max(secs, ssPending.secs), names: ssPending.names + ' + ' + ex.name } : { secs, names: ex.name };
+      autoRest(0);
+      $('logMsg').textContent = 'Superset: log your next exercise, then rest.';
+    } else {
+      const next = restAfterSet(ex, item, secs);
+      if (next) $('logMsg').textContent = 'Superset: ' + next + ' next, then rest.';
+    }
     // Strength changed → composition estimate may shift
     if (typeof wtRender === 'function') wtRender();
     // Tiny pulse on the button so the user feels the save

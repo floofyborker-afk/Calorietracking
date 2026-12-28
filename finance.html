@@ -664,6 +664,21 @@ html, body { scrollbar-width: none; -ms-overflow-style: none; }
 .debt-entry span:nth-child(2) { flex: 1; color: var(--text-secondary); }
 .debt-entry .nw-del { min-width: 36px; min-height: 36px; font-size: 18px; }
 
+/* ===== Credit cards ===== */
+.cc { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.07); margin-top: 10px; }
+.cc-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cc-h .nw-del { min-width: 36px; min-height: 36px; font-size: 18px; }
+.cc input {
+  width: 100%; min-width: 0; min-height: 42px; padding: 8px; font-family: inherit; font-size: 15px;
+  color: var(--text-primary); background: #17171a; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px;
+}
+.cc-h input { flex: 1; min-height: 36px; padding: 6px 8px; font-weight: 600; background: none; border-color: transparent; margin-left: -8px; }
+.cc input:focus { outline: none; border-color: #6BE3A4; }
+.cc-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cc-nums label { font-size: 11.5px; color: var(--text-secondary); }
+.cc-nums input { margin-top: 3px; }
+.nw-subcard .cc-add { grid-template-columns: 1fr auto; }
+
 /* ===== Activity log ===== */
 .nw-activity {
   margin-top: 14px;
@@ -839,7 +854,6 @@ html, body { scrollbar-width: none; -ms-overflow-style: none; }
 }
 .ord-card:hover { background: rgba(255,255,255,0.045); }
 .ord-card.cat-bank   { border-left-color: #7DD3FC; }
-.ord-card.cat-stocks { border-left-color: #6EE7B7; }
 .ord-card.cat-other  { border-left-color: #B794F4; }
 .ord-card-h {
   display: grid; grid-template-columns: 1fr auto auto;
@@ -1747,19 +1761,19 @@ input[type="date"]::-webkit-calendar-picker-indicator {
           <button class="quick-add-btn" id="bankAddBtn">+</button>
         </div>
       </div>
-      <!-- Stocks / Investments -->
+      <!-- Credit cards -->
       <div class="card nw-subcard">
-        <div class="label" style="display:flex;justify-content:space-between;align-items:center"><span>📈 Stocks / Investments</span><span id="stocksTotal" style="font-size:13px;color:var(--text-primary);font-weight:600">0</span></div>
-        <div id="stocksList" class="nw-list"></div>
-        <div class="quick-add">
-          <input type="text" placeholder="Stock / fund" id="stocksName" />
-          <input type="number" placeholder="Value" id="stocksAmount" step="0.01" />
-          <button class="quick-add-btn" id="stocksAddBtn">+</button>
+        <div class="label" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span>💳 Credit cards</span><span id="cardTotal" style="font-size:13px;color:var(--text-primary);font-weight:600">0</span></div>
+        <div class="debt-small" id="cardSummary"></div>
+        <div id="cardList"></div>
+        <div class="quick-add cc-add">
+          <input type="text" placeholder="Card name" id="cardName" maxlength="60" />
+          <button class="quick-add-btn" id="cardAddBtn" aria-label="Add credit card">+</button>
         </div>
       </div>
       <!-- Debts: payments and the graph are in the Debt tab -->
       <div class="card nw-subcard">
-        <div class="label" style="display:flex;justify-content:space-between;align-items:center"><span>💳 Debts</span><span id="nwDebtTotal" style="font-size:13px;color:var(--text-primary);font-weight:600">0</span></div>
+        <div class="label" style="display:flex;justify-content:space-between;align-items:center"><span>🧾 Loans &amp; debts</span><span id="nwDebtTotal" style="font-size:13px;color:var(--text-primary);font-weight:600">0</span></div>
         <div id="nwDebtList" class="nw-list"></div>
         <div class="quick-add">
           <input type="text" placeholder="Debt label" id="nwDebtName" maxlength="60" />
@@ -2008,7 +2022,6 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   // ============================================================
   const ORD_FROM_META = {
     bank:   { name: 'Bank',   color: '#7DD3FC' },
-    stocks: { name: 'Stocks', color: '#6EE7B7' },
     other:  { name: 'Other',  color: '#B794F4' }
   };
 
@@ -2038,7 +2051,6 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   const CURRENCY_KEY = 'nw_currency';
   const NW_CATS = [
     { key: 'bank',   listId: 'bankList',   totalId: 'bankTotal',   nameId: 'bankName',   amtId: 'bankAmount',   addId: 'bankAddBtn' },
-    { key: 'stocks', listId: 'stocksList', totalId: 'stocksTotal', nameId: 'stocksName', amtId: 'stocksAmount', addId: 'stocksAddBtn' },
     { key: 'other',  listId: 'otherList',  totalId: 'otherTotal',  nameId: 'otherName',  amtId: 'otherAmount',  addId: 'otherAddBtn' }
   ];
   const currencyEl = document.getElementById('netWorthCurrency');
@@ -2214,12 +2226,13 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     storeSet(DEBT_KEY, all);
     renderAllNetWorth();
   }
-  // Debts added before exchange rates arrived get theirs now.
+  // Debts and cards added before exchange rates arrived get theirs now.
   function fillDebtRates() {
-    const all = getDebts();
-    if (!all.some(d => !d.rate)) return;
-    all.forEach(d => { if (!d.rate) d.rate = exchangeRates[d.ccy] || 1; });
-    storeSet(DEBT_KEY, all);
+    [[DEBT_KEY, getDebts()], [CARD_KEY, getCards()]].forEach(([key, all]) => {
+      if (!all.some(d => !d.rate)) return;
+      all.forEach(d => { if (!d.rate) d.rate = exchangeRates[d.ccy] || 1; });
+      storeSet(key, all);
+    });
   }
   function addDebt(nameEl, amtEl) {
     const name = nameEl.value.trim(), amt = cents(parseFloat(amtEl.value));
@@ -2387,6 +2400,76 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     [n, a].forEach(x => debtEl(x).addEventListener('keydown', e => { if (e.key === 'Enter') add(); }));
   });
 
+  // ============================================================
+  // CREDIT CARDS
+  // nw:cards = [{ id, name, ccy, rate, debt, owing, spend }], in the card's own
+  // currency (ccy/rate work as for debts). debt is everything owed on the card
+  // and is the only figure taken off net worth: owing (due now) and spend
+  // (this period) are already part of it.
+  // ============================================================
+  const CARD_KEY = 'nw:cards';
+  const CARD_FIELDS = [['debt', 'Overall debt'], ['owing', 'Current owing'], ['spend', 'Current spending']];
+  function getCards() { const a = storeGet(CARD_KEY); return Array.isArray(a) ? a : []; }
+  function cardsTotalCHF() { return getCards().reduce((s, c) => s + debtToCHF(c, c.debt), 0); }
+  // Loans plus cards.
+  function owedTotalCHF() { return debtTotalCHF() + cardsTotalCHF(); }
+  function addCard() {
+    const el = debtEl('cardName'), name = el.value.trim();
+    if (!name) { alert('Give the card a name.'); return; }
+    const ccy = debtDisplayCcy(), all = getCards(), id = debtId();
+    all.push({ id, name, ccy, rate: ccy === 'CHF' ? 1 : ratesLoaded ? exchangeRates[ccy] : null, debt: 0, owing: 0, spend: 0 });
+    storeSet(CARD_KEY, all);
+    el.value = '';
+    renderAllNetWorth();
+    debtEl('cardList').querySelector('[data-card="' + id + '"] [data-f="debt"]').focus();
+  }
+  // Rebuilt only when cards are added, removed or change currency. Otherwise
+  // values are updated in place, so moving between boxes is never interrupted.
+  function renderCards() {
+    const all = getCards(), list = debtEl('cardList'), ccy = debtDisplayCcy();
+    const sig = all.map(c => c.id + c.ccy).join();
+    if (list.dataset.sig !== sig + ccy) {
+      list.dataset.sig = sig + ccy;
+      list.innerHTML = all.map(c => '<div class="cc" data-card="' + escapeHtml(c.id) + '"><div class="cc-h">'
+        + '<input type="text" maxlength="60" data-f="name" aria-label="Card name"><button class="nw-del" type="button" aria-label="Remove this card">×</button></div>'
+        + '<div class="cc-nums">' + CARD_FIELDS.map(f => '<label>' + f[1] + '<input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" data-f="' + f[0] + '"></label>').join('') + '</div>'
+        + (c.ccy !== ccy ? '<div class="debt-small" style="margin-top:6px">In ' + escapeHtml(c.ccy) + '</div>' : '') + '</div>').join('');
+    }
+    all.forEach(c => list.querySelectorAll('[data-card="' + c.id + '"] [data-f]').forEach(e => {
+      if (e !== document.activeElement) e.value = e.dataset.f === 'name' ? c.name : c[e.dataset.f] || '';
+    }));
+    const sum = f => fmtIn(ccy, all.reduce((s, c) => s + debtToDisplay(c, c[f]), 0));
+    debtEl('cardTotal').textContent = sum('debt');
+    debtEl('cardSummary').textContent = all.length ? 'Owing now ' + sum('owing') + ' · Spending ' + sum('spend') : '';
+  }
+  debtEl('cardList').addEventListener('change', e => {
+    const f = e.target.dataset.f, id = e.target.closest('[data-card]').dataset.card;
+    const all = getCards(), c = all.find(x => x.id === id);
+    if (!c || !f) return;
+    if (f === 'name') {
+      const name = e.target.value.trim();
+      if (name) c.name = name; else e.target.value = c.name;
+    } else {
+      const v = e.target.value === '' && !e.target.validity.badInput ? 0 : cents(parseFloat(e.target.value));
+      if (!(v >= 0)) { alert('Enter an amount of 0 or more.'); e.target.value = c[f] || ''; return; }
+      if (f === 'debt' && v !== c.debt) logActivity('card', c.name, debtToCHF(c, c.debt - v), 'edit');
+      c[f] = v;
+    }
+    storeSet(CARD_KEY, all);
+    renderAllNetWorth();
+  });
+  debtEl('cardList').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  debtEl('cardList').addEventListener('click', e => {
+    if (!e.target.closest('.nw-del')) return;
+    const id = e.target.closest('[data-card]').dataset.card, all = getCards(), c = all.find(x => x.id === id);
+    if (!c || !confirm('Remove "' + c.name + '"?')) return;
+    storeSet(CARD_KEY, all.filter(x => x !== c));
+    logActivity('card', c.name, debtToCHF(c, c.debt), 'delete');
+    renderAllNetWorth();
+  });
+  debtEl('cardAddBtn').addEventListener('click', addCard);
+  debtEl('cardName').addEventListener('keydown', e => { if (e.key === 'Enter') addCard(); });
+
   function renderAllNetWorth() {
     let grand = 0;
     const breakdown = [];
@@ -2397,14 +2480,18 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       sliceTotals[cat.key] = sub;
       if (sub > 0) breakdown.push(cat.key + ': ' + fmtMoney(sub));
     });
-    const assets = grand, debts = getDebts(), owed = debtTotalCHF();
-    grand -= owed;
+    const assets = grand, debts = getDebts(), cards = getCards(), owed = debtTotalCHF(), onCards = cardsTotalCHF();
+    grand -= owed + onCards;
+    if (onCards > 0) breakdown.push('credit cards: −' + fmtMoney(onCards));
     if (owed > 0) breakdown.push('debts: −' + fmtMoney(owed));
     renderDebts();
+    renderCards();
     if (netWorthTotal) netWorthTotal.textContent = fmtMoney(grand);
     if (netWorthBreakdown) netWorthBreakdown.textContent = breakdown.join('  •  ');
     // History uses each debt's original rate, so daily rate changes don't add points.
-    if (debts.every(d => d.rate)) logNetWorthSnapshot(assets - debts.reduce((s, d) => s + debtBalance(d) / d.rate, 0));
+    if (debts.concat(cards).every(d => d.rate)) {
+      logNetWorthSnapshot(assets - debts.reduce((s, d) => s + debtBalance(d) / d.rate, 0) - cards.reduce((s, c) => s + c.debt / c.rate, 0));
+    }
     renderNetWorthChart();
     renderAllocationDonut(sliceTotals, grand);
     renderActivity();
@@ -2478,7 +2565,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   // ============================================================
   const NW_SLICE_META = {
     bank:   { name: 'Bank',     color: '#7DD3FC' },
-    stocks: { name: 'Stocks',   color: '#6EE7B7' },
+    card:   { name: 'Credit card', color: '#6EE7B7' },
     debt:   { name: 'Debt',     color: '#FF9F6B' },
     other:  { name: 'Other',    color: '#B794F4' },
     subs:   { name: 'Subs/yr',  color: '#FF8A8A' }
@@ -2509,8 +2596,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
     // Build one slice per individual NW account, colored by parent category.
     // So "star one" (bank) and "Revolute" (bank) become two blue slices,
-    // "vanguard" (stocks) a green slice, etc. — instead of one aggregate
-    // "Bank" / "Stocks" slice each.
+    // instead of one aggregate "Bank" slice.
     const slices = [];
     NW_CATS.forEach(cat => {
       const meta = NW_SLICE_META[cat.key] || { color: '#FFFFFF' };
@@ -2895,7 +2981,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     if (!sel) return;
     const prev = sel.value;
     const accounts = (typeof listAllNwAccounts === 'function') ? listAllNwAccounts() : [];
-    const ICONS = { bank: '🏦', stocks: '📈', other: '💼' };
+    const ICONS = { bank: '🏦', other: '💼' };
     if (!accounts.length) {
       sel.innerHTML = '<option value="">No accounts yet</option>';
       sel.disabled = true;
@@ -2973,7 +3059,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     ).join('');
     // Build From-account options from the live NW accounts
     const accounts = (typeof listAllNwAccounts === 'function') ? listAllNwAccounts() : [];
-    const ICONS = { bank: '🏦', stocks: '📈', other: '💼' };
+    const ICONS = { bank: '🏦', other: '💼' };
     const currentFrom = (it.fromCat && it.fromAccount) ? (it.fromCat + '::' + it.fromAccount) : '';
     const fromOpts = '<option value="">No account linked</option>' + accounts.map(a => {
       const v = a.catKey + '::' + a.itemName;
@@ -3096,7 +3182,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       const items = storeGet('nw:' + cat.key) || [];
       items.forEach(it => { g += Number(it.amount) || 0; });
     });
-    return g - debtTotalCHF();
+    return g - owedTotalCHF();
   }
   function pctClass(pct) {
     if (pct < 5)  return 'good';
@@ -3131,7 +3217,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     } else {
       if (heroPctEl) { heroPctEl.textContent = '—'; heroPctEl.className = 'wish-hero-pct-num'; }
       if (heroFill) heroFill.style.width = '0%';
-      if (wishPctEl) wishPctEl.textContent = debtTotalCHF() > 0 ? 'Your debts are at least as much as your assets, so there is no % to show' : 'Add accounts in Net Worth first to see this as a %';
+      if (wishPctEl) wishPctEl.textContent = owedTotalCHF() > 0 ? 'Your debts are at least as much as your assets, so there is no % to show' : 'Add accounts in Net Worth first to see this as a %';
     }
     if (wishCountEl) wishCountEl.textContent = items.length + (items.length === 1 ? ' item' : ' items');
 
@@ -3278,7 +3364,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     if (!sel) return;
     const accounts = listAllNwAccounts();
     const prev = sel.value;
-    const ICONS = { bank: '🏦', stocks: '📈', other: '💼' };
+    const ICONS = { bank: '🏦', other: '💼' };
     if (!accounts.length) {
       sel.innerHTML = '<option value="">No accounts yet</option>';
       sel.disabled = true;
@@ -3396,7 +3482,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       alert('Add at least one net worth account before deducting.');
       return;
     }
-    const ICONS = { bank: '🏦', stocks: '📈', other: '💼' };
+    const ICONS = { bank: '🏦', other: '💼' };
     const cost = Number(order.amount) || 0;
     const optsHtml = accounts.map(a => {
       const insufficient = a.amountCHF < cost - 0.005;
@@ -3508,7 +3594,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       prev.textContent = fmtMoney(amountCHF) + ' from ' + fromName + ' · ' + pct.toFixed(2) + '% of your ' + fmtMoney(grand) + ' net worth';
       prev.className = 'ord-add-preview ' + (cls === 'good' ? '' : cls);
     } else {
-      prev.textContent = fmtMoney(amountCHF) + ' from ' + fromName + (debtTotalCHF() > 0 ? ' · no % while debts match or exceed your assets' : ' · add net worth first to see %');
+      prev.textContent = fmtMoney(amountCHF) + ' from ' + fromName + (owedTotalCHF() > 0 ? ' · no % while debts match or exceed your assets' : ' · add net worth first to see %');
       prev.className = 'ord-add-preview';
     }
   }

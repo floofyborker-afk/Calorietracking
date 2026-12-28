@@ -677,6 +677,11 @@ html, body { scrollbar-width: none; -ms-overflow-style: none; }
 .cc-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cc-nums label { font-size: 11.5px; color: var(--text-secondary); }
 .cc-nums input { margin-top: 3px; }
+.cc details { margin-top: 8px; font-size: 13px; }
+.cc summary { cursor: pointer; color: var(--text-secondary); padding: 6px 0; }
+.cc-pay { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-bottom: 8px; }
+.cc-pay label { min-width: 0; font-size: 11.5px; color: var(--text-secondary); }
+.cc-pay input { margin-top: 3px; font-size: 14px; }
 .nw-subcard .cc-add { grid-template-columns: 1fr auto; }
 
 /* ===== Activity log ===== */
@@ -1801,7 +1806,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     <span class="section-title-text">DEBT</span>
   </div>
   <div class="debt-hero">
-    <div class="debt-small">Total owed</div>
+    <div class="debt-small">Owed on loans &amp; debts</div>
     <div class="debt-total" id="debtTotal">0</div>
     <div class="debt-bar"><div id="debtBar"></div></div>
     <div class="debt-small" id="debtPaid"></div>
@@ -1814,7 +1819,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
         <option value="6">6 months</option><option value="12">12 months</option><option value="24">24 months</option>
       </select>
     </div>
-    <div class="debt-chart-title">Payments made each month</div>
+    <div class="debt-chart-title">Payments made each month, including credit cards</div>
     <div class="debt-readout" id="debtReadout" role="status"></div>
     <div class="debt-plot" id="debtPlot"></div>
   </div>
@@ -2343,9 +2348,11 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     const p = Math.pow(10, Math.floor(Math.log10(n)));
     return [1, 2, 4, 5, 10].find(x => x * p >= n) * p;
   }
-  function renderDebtChart(all) {
+  function renderDebtChart(debts) {
+    const cards = getCards().map(c => Object.assign({}, c, { entries: cardEntries(c) })), all = debts.concat(cards);
     const which = debtEl('debtChartWhich'), keep = which.value, ccy = debtDisplayCcy();
-    which.innerHTML = '<option value="">All debts</option>' + all.map(d => '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(d.name) + '</option>').join('');
+    which.innerHTML = '<option value="">All debts &amp; cards</option>' + [['Loans &amp; debts', debts], ['Credit cards', cards]].map(([label, list]) => list.length
+      ? '<optgroup label="' + label + '">' + list.map(d => '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(d.name) + '</option>').join('') + '</optgroup>' : '').join('');
     which.value = all.some(d => d.id === keep) ? keep : '';
     const now = new Date(), months = [], count = +debtEl('debtChartMonths').value;
     for (let i = count - 1; i >= 0; i--) {
@@ -2402,14 +2409,42 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
   // ============================================================
   // CREDIT CARDS
-  // nw:cards = [{ id, name, ccy, rate, debt, owing, spend }], in the card's own
+  // nw:cards = [{ id, name, ccy, rate, debt, owing, spend, entries? }], in the card's own
   // currency (ccy/rate work as for debts). debt is everything owed on the card
   // and is the only figure taken off net worth: owing (due now) and spend
-  // (this period) are already part of it.
+  // (this period) are already part of it. entries are payments, in the same
+  // shape as a debt's, plus how much each one took off owing (for undo).
   // ============================================================
   const CARD_KEY = 'nw:cards';
   const CARD_FIELDS = [['debt', 'Overall debt'], ['owing', 'Current owing'], ['spend', 'Current spending']];
   function getCards() { const a = storeGet(CARD_KEY); return Array.isArray(a) ? a : []; }
+  function cardEntries(c) { return Array.isArray(c.entries) ? c.entries : []; }
+  function payCard(id, box) {
+    const amtEl = box.querySelector('[data-p="amt"]'), day = box.querySelector('[data-p="day"]').value;
+    const amt = cents(parseFloat(amtEl.value)), all = getCards(), c = all.find(x => x.id === id);
+    if (!c) return;
+    if (!(amt > 0)) { alert('Enter how much you paid.'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > localDay()) { alert('Pick a date up to today.'); return; }
+    if (amt > c.debt) { alert('That is more than the ' + fmtIn(c.ccy, c.debt) + ' overall debt on this card.'); return; }
+    const owing = Math.min(amt, c.owing);
+    c.debt = cents(c.debt - amt);
+    c.owing = cents(c.owing - owing);
+    c.entries = cardEntries(c).concat({ id: debtId(), d: day, type: 'pay', amt, owing });
+    storeSet(CARD_KEY, all);
+    logActivity('card', c.name, debtToCHF(c, amt), 'pay');
+    amtEl.value = '';
+    renderAllNetWorth();
+  }
+  function undoCardPayment(id, entryId) {
+    const all = getCards(), c = all.find(x => x.id === id), e = c && cardEntries(c).find(x => x.id === entryId);
+    if (!e || !confirm('Remove this payment of ' + fmtIn(c.ccy, e.amt) + '? It will be added back to the card.')) return;
+    c.debt = cents(c.debt + e.amt);
+    c.owing = cents(c.owing + (e.owing || 0));
+    c.entries = c.entries.filter(x => x !== e);
+    storeSet(CARD_KEY, all);
+    logActivity('card', c.name, -debtToCHF(c, e.amt), 'delete');
+    renderAllNetWorth();
+  }
   function cardsTotalCHF() { return getCards().reduce((s, c) => s + debtToCHF(c, c.debt), 0); }
   // Loans plus cards.
   function owedTotalCHF() { return debtTotalCHF() + cardsTotalCHF(); }
@@ -2433,8 +2468,15 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       list.innerHTML = all.map(c => '<div class="cc" data-card="' + escapeHtml(c.id) + '"><div class="cc-h">'
         + '<input type="text" maxlength="60" data-f="name" aria-label="Card name"><button class="nw-del" type="button" aria-label="Remove this card">×</button></div>'
         + '<div class="cc-nums">' + CARD_FIELDS.map(f => '<label>' + f[1] + '<input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" data-f="' + f[0] + '"></label>').join('') + '</div>'
-        + (c.ccy !== ccy ? '<div class="debt-small" style="margin-top:6px">In ' + escapeHtml(c.ccy) + '</div>' : '') + '</div>').join('');
+        + (c.ccy !== ccy ? '<div class="debt-small" style="margin-top:6px">In ' + escapeHtml(c.ccy) + '</div>' : '')
+        + '<details><summary>Record a payment</summary><div class="cc-pay"><label>Amount<input type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" data-p="amt"></label>'
+        + '<label>Date<input type="date" data-p="day" max="' + localDay() + '" value="' + localDay() + '"></label><button class="debt-btn main" type="button" data-pay>Pay</button></div><div data-hist></div></details></div>').join('');
     }
+    all.forEach(c => {
+      const pays = cardEntries(c).map((e, n) => ({ e, n })).sort((a, b) => b.e.d.localeCompare(a.e.d) || b.n - a.n);
+      list.querySelector('[data-card="' + c.id + '"] [data-hist]').innerHTML = pays.map(({ e }) => '<div class="debt-entry"><span>−' + fmtIn(c.ccy, e.amt) + '</span><span>' + debtDate(e.d) + '</span>'
+        + '<button class="nw-del" type="button" data-undo="' + escapeHtml(e.id) + '" aria-label="Remove this payment">×</button></div>').join('');
+    });
     all.forEach(c => list.querySelectorAll('[data-card="' + c.id + '"] [data-f]').forEach(e => {
       if (e !== document.activeElement) e.value = e.dataset.f === 'name' ? c.name : c[e.dataset.f] || '';
     }));
@@ -2458,11 +2500,18 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     storeSet(CARD_KEY, all);
     renderAllNetWorth();
   });
-  debtEl('cardList').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  debtEl('cardList').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+    if (e.target.dataset.p) payCard(e.target.closest('[data-card]').dataset.card, e.target.closest('.cc-pay'));
+    else e.target.blur();
+  });
   debtEl('cardList').addEventListener('click', e => {
+    const pay = e.target.closest('[data-pay]'), undo = e.target.closest('[data-undo]');
+    if (pay) { payCard(pay.closest('[data-card]').dataset.card, pay.closest('.cc-pay')); return; }
+    if (undo) { undoCardPayment(undo.closest('[data-card]').dataset.card, undo.dataset.undo); return; }
     if (!e.target.closest('.nw-del')) return;
     const id = e.target.closest('[data-card]').dataset.card, all = getCards(), c = all.find(x => x.id === id);
-    if (!c || !confirm('Remove "' + c.name + '"?')) return;
+    if (!c || !confirm('Remove "' + c.name + '"' + (cardEntries(c).length ? ' and its payment history' : '') + '?')) return;
     storeSet(CARD_KEY, all.filter(x => x !== c));
     logActivity('card', c.name, debtToCHF(c, c.debt), 'delete');
     renderAllNetWorth();

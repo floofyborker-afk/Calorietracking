@@ -34,7 +34,8 @@ body {
   min-height: 100vh;
   position: relative;
   overflow-x: hidden;
-  padding: max(28px, env(safe-area-inset-top)) 20px 60px;
+  /* The top bar inside body already clears the top inset. */
+  padding: 28px max(20px, env(safe-area-inset-right)) max(60px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
 }
 body::before {
   content: '';
@@ -58,6 +59,11 @@ body::after {
 @keyframes drift {
   0%   { transform: translate3d(0,0,0); }
   100% { transform: translate3d(-22px, 14px, 0); }
+}
+
+/* Body already clears the side insets, so the bar must not add them again. */
+@media (min-width: 481px) {
+  #topbar { padding-left: 14px; padding-right: 14px; }
 }
 
 .page {
@@ -590,7 +596,7 @@ body::after {
 .gm-status.gm-status-error { color: var(--danger); }
 
 @media (max-width: 480px) {
-  body { padding: max(20px, env(safe-area-inset-top)) 14px 50px; }
+  body { padding: 20px max(14px, env(safe-area-inset-right)) max(50px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
   .gm-card { padding: 16px; }
   .gm-progress-num { font-size: 36px; }
 }

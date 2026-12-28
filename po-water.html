@@ -38,6 +38,10 @@ const CONFIG = {
   bottleMl: 500,
   glassMl: 250,
 
+  // Fixed daily target in ml (same default as topbar.js). 0 = calculate it
+  // from the profile, caffeine and substances below.
+  targetMl: 3500,
+
   // Default user profile (gets overwritten by what you save in Settings).
   profile: {
     weightKg: 75,
@@ -561,6 +565,18 @@ html, body {
     </div>
 
     <div class="set-section">
+      <h4>Daily target</h4>
+      <div class="field">
+        <label for="setTargetMl">Target (ml)</label>
+        <input type="number" id="setTargetMl" min="0" max="10000" step="100" placeholder="Calculated for you">
+        <div style="font-size:11px;color:var(--text-3);margin-top:4px;line-height:1.4">
+          Leave blank to calculate it from your weight, activity, caffeine and
+          meds. They don't change the target while a number is set here.
+        </div>
+      </div>
+    </div>
+
+    <div class="set-section">
       <h4>Display</h4>
       <div class="field">
         <label>Show water as</label>
@@ -698,6 +714,7 @@ html, body {
     s.unit = s.unit || CONFIG.unit || 'bottle';
     s.bottleMl = s.bottleMl || CONFIG.bottleMl || 500;
     s.glassMl  = s.glassMl  || CONFIG.glassMl  || 250;
+    s.targetMl = s.targetMl == null ? CONFIG.targetMl : Math.max(0, Number(s.targetMl) || 0);
     s.weightUnit = s.weightUnit || 'kg';
     s.profile = Object.assign({}, CONFIG.profile, s.profile || {});
     s.caffeineMgPerDay = (s.caffeineMgPerDay != null) ? s.caffeineMgPerDay : (CONFIG.caffeineMgPerDay || 200);
@@ -734,7 +751,9 @@ html, body {
   //   substances = sum of extraMl for each added med/stim
   //   adjustments: +200 ml male, +100 ml age 50+
   // ============================================================
+  // Skipped when a fixed target is set.
   function computeTargetMl() {
+    if (state.targetMl > 0) return { fixed: true, total: state.targetMl };
     const p = state.profile;
     const wKg = state.weightUnit === 'lb' ? p.weightKg / 2.20462 : p.weightKg;
     const base = wKg * 35;
@@ -789,10 +808,11 @@ html, body {
     const count = todayCount();
     const unitName = unitLabelPlural();
 
-    $('waterUnitLabel').textContent = unitName.toUpperCase() + ' DRANK TODAY';
+    $('waterUnitLabel').textContent = unitName.toUpperCase() + ' DRANK TODAY · ' + fmtMl(count * unitVolMl()) + ' OF ' + fmtMl(calc.total);
     $('waterNum').textContent = count;
     $('waterTarget').textContent = '/ ' + targetUnits;
-    $('waterPlusLabel').textContent = 'Drank a ' + unitLabelSingular();
+    $('waterPlusLabel').textContent = 'Drank a ' + unitLabelSingular() +
+      (state.unit === 'bottle' || state.unit === 'glass' ? ' (' + unitVolMl() + ' ml)' : '');
 
     // Progress bar with three zones: low (0-65%), healthy (65-100%), over (100-150%)
     const pctRaw = (count / targetUnits) * 100;
@@ -827,6 +847,10 @@ html, body {
     const u = state.weightUnit;
     const wDisp = u === 'lb' ? (state.profile.weightKg).toFixed(0) : state.profile.weightKg.toFixed(0);
     let html = '';
+    if (calc.fixed) {
+      wrap.innerHTML = '<div class="why-row total"><span class="why-label">Fixed target from Settings</span><span class="why-val">' + fmtMl(calc.total) + ' ≈ ' + targetUnits + ' ' + unitLabelPlural() + '</span></div>';
+      return;
+    }
     html += '<div class="why-row"><span class="why-label">Base (' + wDisp + ' ' + u + ' × 35 ml)</span><span class="why-val">' + fmtMl(calc.base) + '</span></div>';
     if (calc.exercise > 0)
       html += '<div class="why-row"><span class="why-label">+ Exercise (' + state.profile.activityHrsPerWeek + ' h/wk)</span><span class="why-val">+ ' + fmtMl(calc.exercise) + '</span></div>';
@@ -922,6 +946,7 @@ html, body {
   // SETTINGS
   // ============================================================
   function renderSettings() {
+    $('setTargetMl').value = state.targetMl || '';
     $('setWeight').value = state.profile.weightKg;
     $('setAge').value = state.profile.age;
     $('setActivity').value = state.profile.activityHrsPerWeek;
@@ -955,10 +980,11 @@ html, body {
   bindSeg('setWeightUnit', 'u', (v) => { state.weightUnit = v; saveState(); renderWater(); });
   bindSeg('setSex', 's', (v) => { state.profile.sex = v; saveState(); renderWater(); });
 
-  ['setWeight','setAge','setActivity','setCaffeine','setBottleMl','setGlassMl'].forEach(id => {
+  ['setTargetMl','setWeight','setAge','setActivity','setCaffeine','setBottleMl','setGlassMl'].forEach(id => {
     $(id).addEventListener('input', () => {
       const v = parseFloat($(id).value);
-      if (id === 'setWeight') state.profile.weightKg = v || 0;
+      if (id === 'setTargetMl') state.targetMl = Math.max(0, v || 0);
+      else if (id === 'setWeight') state.profile.weightKg = v || 0;
       else if (id === 'setAge') state.profile.age = v || 0;
       else if (id === 'setActivity') state.profile.activityHrsPerWeek = v || 0;
       else if (id === 'setCaffeine') state.caffeineMgPerDay = v || 0;

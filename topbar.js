@@ -111,7 +111,7 @@
 
 /* Foldables and phones: size pills by their content so labels, counts and
    the + button never overlap, and wrap when one row can't hold them all. */
-@media (max-width: 1280px) {
+@media (max-width: 1400px) {
   .topbar { flex-wrap: wrap; }
   .topbar-pill, .topbar-water-wrap { flex: 1 1 auto; min-width: max-content; }
 }
@@ -186,7 +186,7 @@ body.topbar-modal-open {
     <span class="topbar-pill-count" id="topbarStackCount">—/—</span>
   </a>
   <div class="topbar-water-wrap">
-    <a href="health.html#water" class="topbar-water-pill" id="topbarWater">
+    <a href="po-water.html" class="topbar-water-pill" id="topbarWater">
       <span class="topbar-pill-dot"></span>
       <span class="topbar-pill-label">WATER</span>
       <span class="topbar-pill-count" id="topbarWaterCount">—/—</span>
@@ -257,10 +257,11 @@ body.topbar-modal-open {
     return { done, total };
   }
 
+  const WATER_TARGET_ML = 3500; // same default as CONFIG.targetMl in po-water.html
   function getWaterProgress() {
     let state = null;
     try { state = JSON.parse(localStorage.getItem('po_water_v1')); } catch (e) {}
-    if (!state) return { done: 0, total: 0 };
+    if (!state) state = defaultWaterState();
     const todayKey = calendarDateKey();
     const done = (state.logs || {})[todayKey] || 0;
     const p = state.profile || { weightKg: 75 };
@@ -275,14 +276,16 @@ body.topbar-modal-open {
     let adjust = 0;
     if (p.sex === 'm') adjust += 200;
     if ((p.age || 0) >= 50) adjust += 100;
-    const totalMl = base + exercise + caffeine + subs + adjust;
+    // A fixed target wins; 0 means "calculate it" (same rule as po-water.html).
+    const fixedMl = state.targetMl == null ? WATER_TARGET_ML : Number(state.targetMl) || 0;
+    const totalMl = fixedMl > 0 ? fixedMl : base + exercise + caffeine + subs + adjust;
     let unitVol;
     if (state.unit === 'glass') unitVol = state.glassMl || 250;
     else if (state.unit === 'oz') unitVol = 30;
     else if (state.unit === 'ml') unitVol = 1;
     else unitVol = state.bottleMl || 500;
     const total = Math.max(1, Math.ceil(totalMl / unitVol));
-    return { done, total };
+    return { done, total, unitVol, totalMl };
   }
 
   function getCaloriesToday() {
@@ -307,6 +310,8 @@ body.topbar-modal-open {
     if (status === 'warn' || status === 'miss') pillEl.classList.add(status);
   }
 
+  const litres = (ml) => String(Math.round(ml / 10) / 100);
+
   function render() {
     const goalsEl = document.getElementById('topbarGoals');
     const stackEl = document.getElementById('topbarStack');
@@ -322,7 +327,8 @@ body.topbar-modal-open {
     document.getElementById('topbarStackCount').textContent =
       s.total ? s.done + '/' + s.total : '0/0';
     document.getElementById('topbarWaterCount').textContent =
-      w.total ? w.done + '/' + w.total : '0/0';
+      litres(w.done * w.unitVol) + '/' + litres(w.totalMl) + 'L';
+    document.getElementById('topbarWaterAdd').setAttribute('aria-label', 'Log ' + w.unitVol + ' ml of water');
     document.getElementById('topbarCaloriesCount').textContent = getCaloriesToday().toLocaleString('en-US');
 
     setPillStatus(goalsEl, classifyStatus(g.done, g.total));

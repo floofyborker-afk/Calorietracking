@@ -830,6 +830,26 @@ img, video, canvas, svg { max-width: 100%; }
 .po-plan-body .po-plan-check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 .po-plan-new-btns { display: flex; gap: 8px; margin-top: 12px; }
 .po-plan-new-btns button { flex: 1; }
+.po-plan-rest { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.po-plan-rest label { flex: 1; min-width: 0; }
+.po-plan-rest select { display: block; width: 100%; margin-top: 3px; }
+.po-rest-check { display: flex; align-items: center; gap: 8px; min-height: 36px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.po-rest-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px max(12px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: #17171a; border-top: 1px solid var(--border-strong);
+}
+.po-rest-bar[hidden] { display: none; }
+.po-rest-info { flex: 1; min-width: 0; }
+.po-rest-time { font-family: var(--font-mono); font-size: 26px; font-weight: 700; line-height: 1.1; color: var(--text-1); }
+.po-rest-label { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-rest-bar .po-btn-secondary { min-height: 44px; padding: 9px 12px; flex: none; }
+.po-rest-bar.done { background: #6ee7b7; }
+.po-rest-bar.done .po-rest-time, .po-rest-bar.done .po-rest-label { color: #0a0a0b; }
+.po-rest-bar.done .po-btn-secondary { color: #0a0a0b; border-color: rgba(0,0,0,0.4); background: transparent; }
+.po-rest-progress { position: absolute; left: 0; top: -1px; height: 3px; width: 100%; background: #6ee7b7; transform-origin: left; }
+body.rest-on .po-shell { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
 .po-plan-pick { display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
 .po-plan-pick label { flex: 1; min-width: 0; }
 .po-plan-pick select, .po-plan-body > label select { display: block; width: 100%; margin-top: 3px; }
@@ -1558,6 +1578,16 @@ img, video, canvas, svg { max-width: 100%; }
       <button class="po-btn-primary" id="logBtn">Log set</button>
     </div>
 
+    <!-- Rest timer — the countdown itself shows in #restBar -->
+    <div class="po-sub-section po-plan" id="restSection">
+      <div class="po-sub-title">Rest timer</div>
+      <div class="po-plan-rest" style="margin-top:0">
+        <label style="font-size:11px;color:var(--text-2)">Rest for<select class="po-ex-select" id="restSecs"></select></label>
+        <button class="po-btn-secondary" id="restStart" type="button">Start</button>
+      </div>
+      <label class="po-rest-check"><input type="checkbox" id="restAuto">Start when I log a set</label>
+    </div>
+
     <!-- Prescription -->
     <div class="po-sub-section">
       <div class="po-sub-title">Next session</div>
@@ -1605,6 +1635,17 @@ img, video, canvas, svg { max-width: 100%; }
       <div id="historyCard">
         <div class="po-empty">No logs yet.</div>
       </div>
+    </div>
+
+    <div class="po-rest-bar" id="restBar" hidden>
+      <div class="po-rest-progress" id="restProgress"></div>
+      <div class="po-rest-info">
+        <div class="po-rest-time" id="restTime" role="timer"></div>
+        <div class="po-rest-label" id="restLabel" role="status"></div>
+      </div>
+      <button class="po-btn-secondary" id="restLess" type="button" aria-label="15 seconds less">−15</button>
+      <button class="po-btn-secondary" id="restMore" type="button" aria-label="15 seconds more">+15</button>
+      <button class="po-btn-secondary" id="restStop" type="button">Skip</button>
     </div>
 
     <!-- Workout plan — split and planned sets for the coming days -->
@@ -2331,6 +2372,21 @@ img, video, canvas, svg { max-width: 100%; }
   // split is only stored when it differs from the rotation. Lives in the
   // main state, so it syncs with everything else on this page.
   // ============================================================
+  // Rest between sets, in seconds. 0 means no rest. Each planned exercise has
+  // its own; a new plan item starts from the rest last chosen for that exercise.
+  const REST_DEFAULT = 90;
+  function fmtRest(n) { return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); }
+  function restOf(i) {
+    if (i.rest != null) return i.rest;
+    const ex = exById(i.exId);
+    return ex && ex.rest != null ? ex.rest : REST_DEFAULT;
+  }
+  function restOptions(sel, noRest) {
+    const list = [30, 45, 60, 75, 90, 120, 150, 180, 240, 300];
+    if (noRest) list.unshift(0);
+    if (list.indexOf(sel) < 0) list.push(sel);
+    return list.sort((a, b) => a - b).map(n => '<option value="' + n + '"' + (n === sel ? ' selected' : '') + '>' + (n ? fmtRest(n) + ' min' : 'No rest') + '</option>').join('');
+  }
   const PLAN_WEEKS = 4;
   let planWeek = 0;                         // 0 = the 7 days starting today
   let planOpen = wtDateKey(new Date());     // the expanded day
@@ -2374,10 +2430,12 @@ img, video, canvas, svg { max-width: 100%; }
     const order = [];
     sets.forEach(({ ex }) => { if (order.indexOf(ex.id) < 0) order.push(ex.id); });
     const items = [];
+    const planned = getPlan(dk).items;
+    const restFor = id => restOf(planned.find(i => i.exId === id) || { exId: id });
     order.forEach(id => sets.filter(x => x.ex.id === id).forEach(({ log }) => {
       const last = items[items.length - 1];
       if (last && last.exId === id && last.weight === log.weight && last.reps === log.reps) last.sets++;
-      else items.push({ id: uid(), exId: id, sets: 1, reps: log.reps, weight: log.weight || 0 });
+      else items.push({ id: uid(), exId: id, sets: 1, reps: log.reps, weight: log.weight || 0, rest: restFor(id) });
     }));
     return items;
   }
@@ -2411,6 +2469,7 @@ img, video, canvas, svg { max-width: 100%; }
       + num('sets', 'Sets', i.sets, 'inputmode="numeric" min="1" max="20" step="1"')
       + num('reps', 'Reps', i.reps, 'inputmode="numeric" min="1" max="100" step="1"')
       + (ex.bw ? '' : num('weight', 'Weight (' + unit() + ')', i.weight, 'inputmode="decimal" min="0" step="any"'))
+      + '</div><div class="po-plan-rest"><label>Rest between sets<select class="po-ex-select" data-num="rest">' + restOptions(restOf(i), true) + '</select></label>'
       + (isToday ? '<button class="po-btn-secondary" type="button" data-act="log"' + (done >= i.sets ? ' disabled>Done' : '>Log set') + '</button>' : '')
       + '</div></div>';
   }
@@ -2426,13 +2485,14 @@ img, video, canvas, svg { max-width: 100%; }
       + num('reps', 'Reps', 'inputmode="numeric" min="1" max="100" step="1"')
       + (d.bw ? '' : num('weight', 'Weight (' + unit() + ')', 'inputmode="decimal" min="0" step="any" placeholder="Optional"'))
       + '</div>'
+      + '<label style="margin-top:10px">Rest between sets<select class="po-ex-select" data-new="rest">' + restOptions(+d.rest, true) + '</select></label>'
       + '<label style="margin-top:10px">Keep it under<select class="po-ex-select" data-new="day">'
       + state.days.map(x => '<option value="' + escape(x.id) + '"' + (x.id === day ? ' selected' : '') + '>' + escape(x.name) + '</option>').join('')
       + '</select></label>'
       + '<div class="po-plan-new-btns"><button class="po-btn-secondary" type="button" data-act="cancelnew">Close</button>'
       + '<button class="po-btn-secondary" type="button" data-act="savenew">Add to plan</button></div></div>';
   }
-  function blankPlanNew() { return { name: '', sets: '3', reps: '8', weight: '', bw: false, day: '' }; }
+  function blankPlanNew() { return { name: '', sets: '3', reps: '8', weight: '', bw: false, day: '', rest: REST_DEFAULT }; }
   // Puts an exercise you've never done into the plan, and into your exercise list.
   function savePlanNew(dk, dayId) {
     const d = planNew, name = d.name.trim();
@@ -2445,13 +2505,13 @@ img, video, canvas, svg { max-width: 100%; }
     let ex = state.exercises.find(e => e.name.trim().toLowerCase() === name.toLowerCase());
     const known = !!ex;
     if (!ex) {
-      ex = { id: uid(), name, gym: 'both', day: dayId, bw: d.bw, startWeight: weight, repMin: reps, repMax: reps + 2, step: d.bw ? 1 : 2.5 };
+      ex = { id: uid(), name, gym: 'both', day: dayId, bw: d.bw, startWeight: weight, repMin: reps, repMax: reps + 2, step: d.bw ? 1 : 2.5, rest: +d.rest };
       state.exercises.push(ex);
     }
     const p = getPlan(dk);
-    p.items.push({ id: uid(), exId: ex.id, sets, reps, weight: ex.bw ? 0 : weight || ex.startWeight || 0 });
+    p.items.push({ id: uid(), exId: ex.id, sets, reps, weight: ex.bw ? 0 : weight || ex.startWeight || 0, rest: +d.rest });
     setPlan(dk, p);
-    planNew = Object.assign(blankPlanNew(), { day: d.day });
+    planNew = Object.assign(blankPlanNew(), { day: d.day, rest: d.rest });
     renderAll();
     planMsg(known ? ex.name + ' was already in your exercises, so that one was added.' : ex.name + ' added to the plan and your exercises.');
     return true;
@@ -2527,7 +2587,7 @@ img, video, canvas, svg { max-width: 100%; }
       const logs = state.logs[ex.id] || [], rx = getRx(ex, logs);  // same advice as the "next session" card
       const lastDay = logs.length ? logDay(logs[logs.length - 1]) : '';
       p.items.push({ id: uid(), exId: ex.id, sets: logs.filter(l => logDay(l) === lastDay).length || 3,
-        reps: rx ? rx.reps : ex.repMin || 5, weight: ex.bw ? 0 : rx ? rx.weight : ex.startWeight || 0 });
+        reps: rx ? rx.reps : ex.repMin || 5, weight: ex.bw ? 0 : rx ? rx.weight : ex.startWeight || 0, rest: restOf({ exId: ex.id }) });
       setPlan(dk, p); renderPlan(); return;
     }
     if (act === 'copy') {
@@ -2544,6 +2604,7 @@ img, video, canvas, svg { max-width: 100%; }
       state.logs[ex.id] = (state.logs[ex.id] || []).concat({ weight: ex.bw ? 0 : i.weight, reps: i.reps, date: new Date().toISOString() });
       saveState(); renderAll();
       if (typeof wtRender === 'function') wtRender();
+      autoRest(restOf(i), ex.name);
       planMsg('Logged ' + ex.name + (ex.bw ? '' : ', ' + i.weight + unit()) + ' × ' + i.reps + '.');
     }
   });
@@ -2581,9 +2642,10 @@ img, video, canvas, svg { max-width: 100%; }
     if (!i) return;
     let v = parseFloat(e.target.value);
     if (key !== 'weight') v = Math.round(v);
-    const max = { sets: 20, reps: 100, weight: 2000 }[key];
-    if (!(v >= (key === 'weight' ? 0 : 1) && v <= max)) { e.target.value = i[key]; return; } // not valid: put it back
+    const max = { sets: 20, reps: 100, weight: 2000, rest: 3600 }[key];
+    if (!(v >= (key === 'weight' || key === 'rest' ? 0 : 1) && v <= max)) { e.target.value = i[key]; return; } // not valid: put it back
     i[key] = v; e.target.value = v;
+    if (key === 'rest') exById(i.exId).rest = v;  // remembered for next time
     setPlan(dk, p);  // no redraw, so a tap on "Log set" straight after still lands
   });
   function showPlanWeek(n) { planWeek = Math.max(0, Math.min(PLAN_WEEKS - 1, n)); openPlanDay(null); planMsg(''); renderPlan(); }
@@ -2603,6 +2665,107 @@ img, video, canvas, svg { max-width: 100%; }
     renderAll();
     planMsg(n ? 'Filled ' + plural(n, 'day') + '.' : 'Nothing to copy: no empty day here has a workout logged or planned a week earlier.');
   });
+
+  // ============================================================
+  // REST TIMER
+  // Stores the end time, so it stays right if the page is closed, reloaded or
+  // paused in the background. Kept on this device only (not synced).
+  // ============================================================
+  const REST_KEY = 'po_rest_timer', REST_PREFS_KEY = 'po_rest_prefs';
+  const REST_LINGER = 60000;               // how long "Rest over" stays up
+  function readJson(k) { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch (e) { return {}; } }
+  const restPrefs = Object.assign({ secs: REST_DEFAULT, auto: true }, readJson(REST_PREFS_KEY));
+  let rest = readJson(REST_KEY);           // { end, total, label, rung }
+  if (!(rest.end > 0 && rest.total > 0)) rest = null;
+  let restTick = null, restAudio = null, restLock = null;
+  function saveRest() {
+    try {
+      if (rest) localStorage.setItem(REST_KEY, JSON.stringify(rest)); else localStorage.removeItem(REST_KEY);
+    } catch (e) { /* storage full: the timer still runs on this page */ }
+  }
+  // Browsers only allow sound after a tap, so get it ready on one.
+  function readyRestAudio() {
+    try {
+      restAudio = restAudio || new (window.AudioContext || window.webkitAudioContext)();
+      if (restAudio.state === 'suspended') restAudio.resume().catch(() => {});
+    } catch (e) { /* no sound available */ }
+  }
+  function ringRest() {
+    if (navigator.vibrate) navigator.vibrate([250, 120, 250]);
+    if (!restAudio || restAudio.state !== 'running') return;
+    [0, 0.25, 0.5].forEach((at, n) => {
+      const o = restAudio.createOscillator(), g = restAudio.createGain(), t = restAudio.currentTime + at;
+      o.frequency.value = n === 2 ? 1175 : 880;
+      g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      o.connect(g).connect(restAudio.destination); o.start(t); o.stop(t + 0.22);
+    });
+  }
+  // Keep the screen on while resting, where the browser supports it.
+  async function holdScreen(on) {
+    try {
+      if (!on) { const l = restLock; restLock = null; if (l) await l.release(); return; }
+      if (restLock || !navigator.wakeLock || document.hidden) return;
+      const l = await navigator.wakeLock.request('screen');
+      l.addEventListener('release', () => { if (restLock === l) restLock = null; });
+      if (rest && !rest.rung && !restLock) restLock = l; else l.release();
+    } catch (e) { /* not allowed: the timer still works */ }
+  }
+  function startRest(secs, label) {
+    if (!(secs > 0)) return;
+    readyRestAudio();
+    rest = { end: Date.now() + secs * 1000, total: secs, label: label || '', rung: false };
+    saveRest(); runRest(); holdScreen(true);
+  }
+  function autoRest(secs, label) {
+    if (!restPrefs.auto) return;
+    if (secs > 0) startRest(secs, label); else stopRest();
+  }
+  function stopRest() { rest = null; saveRest(); holdScreen(false); runRest(); }
+  function addRest(n) {
+    if (!rest) return;
+    const left = Math.max(0, rest.end - Date.now()) + n * 1000;
+    if (left <= 0) { stopRest(); return; }
+    rest.end = Date.now() + left; rest.total = Math.max(rest.total, Math.ceil(left / 1000)); rest.rung = false;
+    saveRest(); runRest(); holdScreen(true);
+  }
+  function runRest() {
+    clearInterval(restTick); restTick = null;
+    if (rest) restTick = setInterval(drawRest, 200);
+    drawRest();
+  }
+  function setText(id, t) { if ($(id).textContent !== t) $(id).textContent = t; }
+  function drawRest() {
+    if (rest && Date.now() - rest.end > REST_LINGER) { stopRest(); return; }
+    $('restBar').hidden = !rest;
+    document.body.classList.toggle('rest-on', !!rest);
+    setText('restStart', rest && !rest.rung ? 'Restart' : 'Start');
+    if (!rest) return;
+    const left = rest.end - Date.now(), over = left <= 0;
+    if (over && !rest.rung) { rest.rung = true; saveRest(); ringRest(); holdScreen(false); setText('restStart', 'Start'); }
+    $('restBar').classList.toggle('done', over);
+    setText('restTime', over ? 'Rest over' : fmtRest(Math.ceil(left / 1000)));
+    setText('restLabel', over ? 'Time for your next set' : 'Rest' + (rest.label ? ' · ' + rest.label : ''));
+    setText('restStop', over ? 'Close' : 'Skip');
+    $('restLess').hidden = over;
+    $('restProgress').style.transform = 'scaleX(' + Math.max(0, Math.min(1, left / (rest.total * 1000))) + ')';
+  }
+  function saveRestPrefs() { try { localStorage.setItem(REST_PREFS_KEY, JSON.stringify(restPrefs)); } catch (e) { /* not saved */ } }
+  $('restSecs').innerHTML = restOptions(restPrefs.secs);
+  $('restAuto').checked = restPrefs.auto;
+  $('restSecs').addEventListener('change', e => { restPrefs.secs = +e.target.value; saveRestPrefs(); });
+  $('restAuto').addEventListener('change', e => { restPrefs.auto = e.target.checked; saveRestPrefs(); });
+  $('restStart').addEventListener('click', () => startRest(restPrefs.secs));
+  $('restLess').addEventListener('click', () => addRest(-15));
+  $('restMore').addEventListener('click', () => addRest(15));
+  $('restStop').addEventListener('click', stopRest);
+  document.addEventListener('pointerup', () => { if (rest) readyRestAudio(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !rest) return;
+    drawRest();
+    if (rest && !rest.rung) holdScreen(true);
+  });
+  document.body.appendChild($('restBar'));  // clear of any parent that would trap position: fixed
+  runRest();
 
   $('poTwDoneBtn').addEventListener('click', () => {
     const todayKey = wtDateKey(new Date());
@@ -2673,6 +2836,11 @@ img, video, canvas, svg { max-width: 100%; }
     if (reps <= 0) { alert('Pick a rep count.'); return; }
     const w = ex.bw ? 0 : (parseFloat($('weightInput').value) || 0);
     if (!ex.bw && w <= 0) { alert('Enter a weight.'); return; }
+    // The rest planned for this exercise today, if there is one.
+    const today = getPlan(wtDateKey(new Date())).items, done = planProgress(today);
+    const mine = today.filter(i => i.exId === ex.id);
+    const item = mine.find(i => done[today.indexOf(i)] < i.sets) || mine[mine.length - 1];
+    autoRest(item ? restOf(item) : ex.rest != null ? ex.rest : restPrefs.secs, ex.name);
     const arr = state.logs[ex.id] || [];
     arr.push({ weight: w, reps: reps, date: new Date().toISOString() });
     state.logs[ex.id] = arr;

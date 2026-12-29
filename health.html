@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#050506">
 <meta name="color-scheme" content="dark">
-<title>Daily Medication — Customizable Template</title>
+<title>Health</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="sync.js" defer></script>
 <script src="topbar.js" defer></script>
@@ -445,6 +445,34 @@ main {
   .stack-search-results { width: 100%; }
 }
 
+/* ===== Sleep ===== */
+.sleep-card { margin-bottom: 16px; }
+.sleep-rows { display: grid; gap: 10px; margin-top: 16px; }
+.sleep-row { display: grid; grid-template-columns: 52px 1fr 62px; gap: 10px; align-items: center; font-size: 13px; color: var(--text-secondary); }
+.sleep-row b { text-align: right; color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sleep-track { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.07); overflow: hidden; }
+.sleep-track span { display: block; height: 100%; border-radius: 0 4px 4px 0; background: #5B8DEF; }
+.sleep-week-title { margin-top: 20px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.sleep-week { display: flex; height: 128px; margin-top: 8px; }
+.sleep-day {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+.sleep-bar { width: 60%; max-width: 24px; margin: 4px 0 6px; border-radius: 4px 4px 0 0; background: #5B8DEF; }
+.sleep-msg { margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.sleep-msg:empty { display: none; }
+.sleep-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.sleep-actions button, .sleep-actions a {
+  display: inline-flex; align-items: center; min-height: 42px; padding: 8px 14px; border: 0; border-radius: 10px;
+  font: 600 13px var(--font, inherit); font-family: inherit; text-decoration: none; cursor: pointer;
+  color: var(--text-primary); background: rgba(255,255,255,0.10);
+}
+.sleep-actions .main { color: #0A0A0B; background: #6BE3A4; }
+.sleep-actions input {
+  flex: 1 1 180px; min-width: 0; min-height: 42px; padding: 8px 12px; font: inherit; font-size: 16px;
+  color: var(--text-primary); background: var(--bg-input); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px;
+}
+
 ::selection { background: rgba(224, 118, 88, 0.3); color: var(--text-primary); }
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -455,7 +483,17 @@ main {
 <body>
 
 <main>
-  <div class="section-title">Daily Medication</div>
+  <div class="section-title">HEALTH</div>
+
+  <!-- Fitbit sleep, from api/google. Not synced or saved to Supabase. -->
+  <div class="stack-card sleep-card">
+    <div class="sf-eyebrow">Sleep</div>
+    <div class="sf-title" id="sleepTitle">Loading…</div>
+    <div class="stack-progress-text" id="sleepSub"></div>
+    <div id="sleepBody"></div>
+    <div class="sleep-msg" id="sleepMsg" role="status"></div>
+    <div class="sleep-actions" id="sleepActions"></div>
+  </div>
 
   <div class="stack-card">
     <div class="stack-ticker" id="stackTicker">
@@ -1016,6 +1054,111 @@ main {
 
   // Redraw when cloud sync or another tab changes the data.
   window.addEventListener('storage', render);
+})();
+</script>
+
+<script>
+// ===== Sleep card =====
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  // Google blocks sign-in inside apps, so the Android app connects with a code.
+  const IN_APP = /; wv\)/.test(navigator.userAgent);
+  const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  const dur = m => (m >= 60 ? Math.floor(m / 60) + 'h ' : '') + Math.round(m % 60) + 'm';
+  const clock = t => { const [h, m] = t.split(':').map(Number); return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' am' : ' pm'); };
+  const dayKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  let loadedAt = 0;
+
+  function show(title, sub, body, msg, actions) {
+    $('sleepTitle').textContent = title; $('sleepSub').textContent = sub || '';
+    $('sleepBody').innerHTML = body || ''; $('sleepMsg').textContent = msg || '';
+    $('sleepActions').innerHTML = actions || '';
+  }
+  const LINK_FORM = '<input id="sleepCode" type="text" autocomplete="off" placeholder="Paste code here" aria-label="Connection code"><button type="button" class="main" data-sleep="link">Connect</button>';
+  function showConnect(msg) {
+    if (IN_APP) show('Connect your Fitbit', '', '', (msg ? msg + ' ' : '') + 'Open this page in Chrome, connect Google Health there, then tap "Connect another device" and paste the code here.', LINK_FORM);
+    else show('Connect your Fitbit', '', '', msg || 'Shows your Fitbit sleep here. Only your sleep data is requested, and only this browser can see it.',
+      '<a class="main" href="/api/google/login">Connect Google Health</a><button type="button" data-sleep="havecode">I have a code</button>');
+  }
+  function showNights(nights) {
+    const actions = '<button type="button" data-sleep="refresh">Refresh</button>'
+      + (IN_APP ? '' : '<button type="button" data-sleep="code">Connect another device</button>') + '<button type="button" data-sleep="logout">Disconnect</button>';
+    const last = nights[nights.length - 1];
+    if (!last) { show('No sleep yet', '', '', 'Nothing recorded in the last week. Open the Google Health app to sync your Fitbit, then tap Refresh.', actions); return; }
+    const now = new Date(), today = dayKey(now), when = last.day === today ? 'Last night' : new Date(last.day + 'T00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'short' });
+    const s = last.stages, rows = (s ? [['Deep', s.deep], ['Light', s.light], ['REM', s.rem]] : []).concat([['Awake', last.awake]]);
+    const top = Math.max.apply(null, rows.map(x => x[1]).concat(1));
+    const week = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i), n = nights.find(x => x.day === dayKey(d));
+      week.push({ d, m: n ? n.asleep : 0 });
+    }
+    const had = week.filter(x => x.m), max = Math.max.apply(null, week.map(x => x.m).concat(1));
+    const avg = had.length ? had.reduce((t, x) => t + x.m, 0) / had.length : 0;
+    show(dur(last.asleep) + ' asleep', when + ' · ' + clock(last.start) + ' – ' + clock(last.end) + (last.naps ? ' · plus ' + dur(last.naps) + ' of naps' : ''),
+      '<div class="sleep-rows">' + rows.map(([n, m]) => '<div class="sleep-row"><span>' + n + '</span><span class="sleep-track"><span style="width:' + m / top * 100 + '%"></span></span><b>' + dur(m) + '</b></div>').join('') + '</div>'
+      + (had.length ? '<div class="sleep-week-title">Last 7 nights · average ' + dur(avg) + '</div><div class="sleep-week">' + week.map(x =>
+        '<div class="sleep-day" title="' + esc(x.d.toLocaleDateString('en-AU', { weekday: 'long' }) + ': ' + (x.m ? dur(x.m) : 'no data')) + '">' + (x.m ? (x.m / 60).toFixed(1) + 'h<span class="sleep-bar" style="height:' + x.m / max * 78 + 'px"></span>' : '<span style="margin-bottom:6px">–</span>')
+        + '<span>' + x.d.toLocaleDateString('en-AU', { weekday: 'short' }) + '</span></div>').join('') + '</div>' : ''),
+      last.processing ? 'Google is still working out the sleep stages for this night.' : '', actions);
+  }
+  async function call(action, body) {
+    const r = await fetch('/api/google/' + action, body === undefined ? { cache: 'no-store' }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'google');
+    return d;
+  }
+  const RETRY = '<button type="button" data-sleep="refresh">Try again</button>';
+  async function load(note) {
+    loadedAt = Date.now();
+    try { showNights((await call('sleep')).nights); if (note) $('sleepMsg').textContent = note; }
+    catch (e) {
+      const m = e.message, off = '<button type="button" data-sleep="logout">Disconnect</button>';
+      if (m === 'setup') show('Sleep isn\'t set up yet', '', '', 'It needs a one-time Google and Vercel setup. The steps are in SLEEP_SETUP.md.', '<a href="https://github.com/floofyborker-afk/Calorietracking/blob/main/SLEEP_SETUP.md">Setup steps</a>');
+      else if (m === 'disconnected') showConnect(note);
+      else if (m === 'expired') showConnect('Google has disconnected this device. Connect again to see your sleep.');
+      else if (m === 'not_linked') show('No Fitbit data found', '', '', 'This Google account isn\'t set up in the Google Health app. Sign in there first, or disconnect and use the account your Fitbit uses.', RETRY + off);
+      else if (m === 'denied') show('Google refused access', '', '', 'Check that the Google Health API is turned on and sleep access is allowed, then try again.', RETRY + off);
+      else show('Couldn\'t load your sleep', '', '', 'Check your connection and try again.', RETRY);
+    }
+  }
+  $('sleepActions').addEventListener('click', async e => {
+    const b = e.target.closest('[data-sleep]');
+    if (!b) return;
+    const act = b.dataset.sleep;
+    if (act === 'havecode') { show('Connect with a code', '', '', 'In the browser that is already connected, tap "Connect another device" and paste the code here.', LINK_FORM); $('sleepCode').focus(); return; }
+    if (act === 'logout' && !confirm('Disconnect sleep on this device?')) return;
+    b.disabled = true;
+    try {
+      if (act === 'refresh') await load();
+      else if (act === 'logout') { await call('logout', {}); await load(); }
+      else if (act === 'link') {
+        const code = $('sleepCode').value.trim();
+        if (!code) { $('sleepMsg').textContent = 'Paste the code first.'; return; }
+        await call('link', { code }); await load('Connected.');
+      } else if (act === 'code') {
+        const code = (await call('code', {})).code;
+        // Show the code first: the clipboard can be slow, blocked or waiting for permission.
+        $('sleepMsg').innerHTML = '<span id="sleepCopied">Copy this code. </span>Paste it into the Health page on your other device within 10 minutes. It gives access to your sleep data, so don\'t share it.'
+          + '<br><span style="overflow-wrap:anywhere;user-select:all">' + esc(code) + '</span>';
+        const lead = $('sleepCopied');
+        try { navigator.clipboard.writeText(code).then(() => { lead.textContent = 'Code copied. '; }, () => {}); } catch (x) { /* copy it by hand */ }
+      }
+    } catch (x) {
+      $('sleepMsg').textContent = x.message === 'code' ? 'That code is wrong or has expired. Get a new one and try again.' : 'That didn\'t work. Check your connection and try again.';
+    } finally { b.disabled = false; }
+  });
+  $('sleepActions').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'sleepCode') e.currentTarget.querySelector('[data-sleep="link"]').click(); });
+  // Refresh when coming back to the page, but never over a code being pasted or read.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - loadedAt > 30 * 60000 && !$('sleepCode')) load();
+  });
+
+  const result = new URLSearchParams(location.search).get('sleep');
+  if (result) history.replaceState(null, '', location.pathname);
+  load({ connected: 'Connected.', declined: 'Sleep access wasn\'t allowed, so nothing was connected.', expired: 'Sign-in took too long or was started elsewhere. Please try again.', failed: 'Google sign-in didn\'t finish. Please try again.' }[result]);
 })();
 </script>
 

@@ -15,14 +15,14 @@ Open any `.html` file directly in your browser — no build step, no install.
 | File | What it is |
 |---|---|
 | [index.html](index.html) | Goals tracker (Day Ring, Goal Ticker, To Do list) — the home page |
-| [health.html](health.html) | Supplement / daily medication tracker |
+| [health.html](health.html) | Health: daily medication tracker and Fitbit sleep ([setup](SLEEP_SETUP.md)) |
 | [po-water.html](po-water.html) | Water intake tracker |
 | [calories.html](calories.html) | Calorie and macro tracker (protein, carbs, fat, fibre) |
 | [finance.html](finance.html) | Finances |
 | [gym.html](gym.html) | Progressive overload gym tracker |
 | [topbar.js](topbar.js) | Shared top bar — auto-injected into pages that `<script src="topbar.js">` |
 
-Each app stores its own state in browser `localStorage`. No accounts, no server.
+Each app stores its state in browser `localStorage` and syncs it through Supabase. There is no login. Fitbit sleep uses a small server function in [api/google](api/google) and is not synced.
 
 ## Building from scratch
 

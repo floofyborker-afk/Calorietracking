@@ -26,9 +26,11 @@ Open the Google Health app (it replaced the Fitbit app) on your phone and make s
 
 ## 3. Add them to Vercel
 
-1. In Vercel, open this project, then **Settings** and **Environment Variables**.
-2. Add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` with the two values.
-3. Open **Deployments**, and choose **Redeploy** on the newest one.
+1. In Vercel, open this project, then **Settings**, **Environments** and **Production**. Find **Environment Variables** and add two, both of type **Secret**:
+   - Key `GOOGLE_CLIENT_ID`, with your Client ID as the value
+   - Key `GOOGLE_CLIENT_SECRET`, with your Client secret as the value
+2. Press **Save**.
+3. Go back to the project's main menu (the arrow next to "Settings"), open **Deployments**, and choose **Redeploy** from the **⋯** menu on the newest one. Pushing any change to `main` also works.
 
 Never put the client secret in this repository. It is public.
 

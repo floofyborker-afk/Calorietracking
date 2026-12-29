@@ -11,6 +11,11 @@ Open the Google Health app (it replaced the Fitbit app) on your phone and make s
 1. Go to <https://console.cloud.google.com/> and create a project. Any name is fine.
 2. Turn on the **Google Health API**: <https://console.cloud.google.com/apis/library/health.googleapis.com>
 3. Open <https://console.cloud.google.com/auth/overview> and choose **Get started**. Enter an app name and your email, and pick **External** as the audience.
+   Then open **Branding** and fill in the following, or Google won't let you publish. Leave the logo and terms of service empty.
+   - Application home page: `https://calorietracking-zeta.vercel.app`
+   - Application privacy policy link: `https://calorietracking-zeta.vercel.app/privacy.html`
+   - Authorized domains: `calorietracking-zeta.vercel.app`
+   - Developer contact information: your own email address
 4. Open **Data Access**, choose **Add or remove scopes**, and add only this one:
    `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
 5. Open **Audience** and add your own Google address under **Test users**.

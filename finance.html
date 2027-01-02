@@ -2067,20 +2067,32 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   const netWorthTotal = document.getElementById('netWorthTotal');
   const netWorthBreakdown = document.getElementById('netWorthBreakdown');
 
-  let exchangeRates = { CHF: 1, USD: 1, EUR: 1, GBP: 1, AUD: 1 };
+  // The last rates are kept on this device, so amounts still convert offline.
+  const RATES_KEY = 'fx_rates_v1';
+  let exchangeRates = { CHF: 1, USD: 1, EUR: 1, GBP: 1, AUD: 1 }, ratesLoaded = false;
+  function useRates(r) {
+    const next = { CHF: 1 };
+    for (const c of ['USD', 'EUR', 'GBP', 'AUD']) {
+      if (!r || !(r[c] > 0)) return false;
+      next[c] = r[c];
+    }
+    exchangeRates = next;
+    return ratesLoaded = true;
+  }
+  useRates(storeGet(RATES_KEY));
+  // Without rates an amount would be saved as if every currency were worth the same.
+  function haveRate(ccy) {
+    if (ccy === 'CHF' || ratesLoaded) return true;
+    alert('Exchange rates haven\'t loaded yet, so this amount can\'t be saved. Check your connection and try again.');
+    loadExchangeRates();
+    return false;
+  }
   async function loadExchangeRates() {
     try {
       const res = await fetch('https://open.er-api.com/v6/latest/CHF');
       const data = await res.json();
-      if (data && data.rates) {
-        exchangeRates = {
-          CHF: 1,
-          USD: data.rates.USD || 1,
-          EUR: data.rates.EUR || 1,
-          GBP: data.rates.GBP || 1,
-          AUD: data.rates.AUD || 1
-        };
-        ratesLoaded = true;
+      if (data && useRates(data.rates)) {
+        storeSet(RATES_KEY, exchangeRates);
         fillDebtRates();
         renderAllNetWorth();
         if (typeof renderSubs === 'function') renderSubs();
@@ -2088,6 +2100,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     } catch (e) {}
   }
   loadExchangeRates();
+  window.addEventListener('online', loadExchangeRates);
 
   function fmtMoney(amountCHF) {
     const symbol = currencyEl ? currencyEl.value : 'CHF';
@@ -2149,6 +2162,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       if (saved) return; saved = true;
       const v = input.value.trim();
       if (v === '') { renderAllNetWorth(); return; }
+      if (!haveRate(symbol)) { renderAllNetWorth(); return; }
       // Input is in the DISPLAY currency. Convert back to CHF before storing.
       let nextDisplay = curDisplay;
       if (/^[+\-]\s*\d/.test(v)) {
@@ -2207,7 +2221,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   // The nw: prefix means it syncs with the rest of this page.
   // ============================================================
   const DEBT_KEY = 'nw:debts';
-  let ratesLoaded = false, debtEditing = null, debtPicked = null;
+  let debtEditing = null, debtPicked = null;
   function debtEl(id) { return document.getElementById(id); }
   function getDebts() { const a = storeGet(DEBT_KEY); return Array.isArray(a) ? a : []; }
   function cents(n) { return Math.round(n * 100) / 100; }
@@ -2901,6 +2915,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       // convert to CHF for storage. So if USD is selected and user types 40000,
       // we store 40000 / USD-per-CHF rate — 31,400 CHF; displays as $40,000.
       const symbol = currencyEl ? currencyEl.value : 'CHF';
+      if (!haveRate(symbol)) return;
       const rate = exchangeRates[symbol] || 1;
       const amountCHF = a / rate;
       const items = storeGet('nw:' + cat.key) || [];
@@ -3207,6 +3222,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
         return;
       }
       if (!newName || isNaN(newAmtRaw)) return;
+      if (!haveRate(newCcy)) return;
       const rate = exchangeRates[newCcy] || 1;
       items[idx] = { ...it, name: newName, amount: newAmtRaw / rate, period: newPer, renewal: newRen, entered_amount: newAmtRaw, entered_currency: newCcy, fromCat: newFromCat, fromAccount: newFromAccount, autoDeduct: newAuto };
       storeSet('subs', items); renderSubs();
@@ -3237,6 +3253,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       const aRaw = parseFloat(aEl.value);
       if (!n || isNaN(aRaw)) { nEl.focus(); return; }
       const enteredCcy = ccEl ? ccEl.value : 'CHF';
+      if (!haveRate(enteredCcy)) return;
       const rate = exchangeRates[enteredCcy] || 1;
       const amountCHF = aRaw / rate;
       // Parse "From" selection — value is "catKey::accountName"
@@ -3379,6 +3396,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       const aRaw = parseFloat(aEl.value);
       if (!n || isNaN(aRaw)) { nEl.focus(); return; }
       const enteredCcy = cEl ? cEl.value : 'CHF';
+      if (!haveRate(enteredCcy)) return;
       const rate = exchangeRates[enteredCcy] || 1;
       const amountCHF = aRaw / rate;
       const arr = storeGet('wishlist') || [];
@@ -3718,6 +3736,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       const aRaw = parseFloat(aEl.value);
       if (!n || isNaN(aRaw)) { nEl.focus(); return; }
       const ccy = cEl ? cEl.value : 'CHF';
+      if (!haveRate(ccy)) return;
       const rate = exchangeRates[ccy] || 1;
       const amountCHF = aRaw / rate;
       const parsed = parseFromValue(fEl ? fEl.value : '');

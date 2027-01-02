@@ -802,29 +802,33 @@ body::after {
   }
 
   // ---------- streak ----------
-  function loadStreak() {
-    const s = storeGet('goal_streak_v1');
-    if (s && typeof s.count === 'number') return s;
-    return { count: 0, lastProcessedDate: '' };
+  // Results are kept per day, so the count is right on every device: a result
+  // worked out from old data is replaced once the synced goals arrive.
+  const DAYS_KEY = 'goal_days_v1'; // { 'YYYY-MM-DD': true when every goal was done }
+  function loadDays() {
+    const d = storeGet(DAYS_KEY);
+    return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
   }
-  function saveStreak(s) { storeSet('goal_streak_v1', s); }
-
-  function processStreak() {
-    const s = loadStreak();
-    const todayDateStr = getActiveDateString();
-    const keys = storeListKeys('goals:')
-      .map(k => k.slice('goals:'.length))
-      .filter(d => d < todayDateStr)
-      .sort();
-    keys.forEach(dateStr => {
-      if (s.lastProcessedDate && dateStr <= s.lastProcessedDate) return;
-      const list = getGoals('goals:' + dateStr);
-      if (list.length === 0) { /* don't break the streak on empty days */ }
-      else if (list.every(g => g.done)) s.count += 1;
-      else s.count = 0;
-      s.lastProcessedDate = dateStr;
+  // Call before rollover(), which deletes the earlier days this reads.
+  function recordDays() {
+    const days = loadDays(), today = getActiveDateString();
+    let changed = false;
+    storeListKeys('goals:').forEach(k => {
+      const date = k.slice('goals:'.length), list = getGoals(k);
+      if (date >= today || !list.length) return; // days without goals don't break the streak
+      const all = list.every(g => g.done);
+      if (days[date] !== all) { days[date] = all; changed = true; }
     });
-    saveStreak(s);
+    if (!changed) return;
+    const kept = {};
+    Object.keys(days).sort().slice(-730).forEach(k => { kept[k] = days[k]; });
+    storeSet(DAYS_KEY, kept);
+  }
+  function streakCount() {
+    const days = loadDays(), dates = Object.keys(days).sort();
+    let n = 0;
+    while (n < dates.length && days[dates[dates.length - 1 - n]]) n++;
+    return n;
   }
 
   // ---------- Goal Ticker ----------
@@ -1154,9 +1158,9 @@ body::after {
   }
 
   function renderStreak() {
-    const s = loadStreak();
-    document.getElementById('gmStreakNum').textContent = s.count;
-    document.getElementById('gmStreak').classList.toggle('gm-streak-active', s.count > 0);
+    const n = streakCount();
+    document.getElementById('gmStreakNum').textContent = n;
+    document.getElementById('gmStreak').classList.toggle('gm-streak-active', n > 0);
   }
 
   function renderTomorrowCount() {
@@ -1337,29 +1341,44 @@ body::after {
   );
 
   // ---------- Boot ----------
-  rollover();
-  processStreak();
-  loadToday();
-  loadTomorrow();
-  renderStreak();
+  function showGoals() { loadToday(); loadTomorrow(); renderStreak(); }
+  // Start the day only once synced goals have loaded. Otherwise goals finished
+  // on another device would come back as unfinished.
+  let ready = false;
+  function startDay() { recordDays(); rollover(); showGoals(); }
+  window.goalsReady = function () { if (!ready) { ready = true; startDay(); } };
+  setTimeout(window.goalsReady, 5000); // offline or slow: carry on with what's here
+
+  showGoals();
   updateDayRing();
   setInterval(updateDayRing, 60 * 1000);
   startTicker();
 
   // Re-render when storage changes from another tab (or our bridged parent).
   window.addEventListener('storage', () => {
-    rollover(); // synced data may bring back unfinished goals from earlier days
-    loadToday(); loadTomorrow(); renderStreak();
+    if (ready) startDay(); // synced data may bring back unfinished goals from earlier days
+    else showGoals();
   });
+
+  // Left open past 6 AM: reload, so goals go to the new day. Waits while typing.
+  const openedOn = getActiveDateString();
+  function checkDay() {
+    const el = document.activeElement;
+    const typing = !document.hidden && el && ((el.tagName === 'INPUT' && el.type === 'text' && el.value) || el.isContentEditable);
+    if (getActiveDateString() !== openedOn && !typing) location.reload();
+  }
+  setInterval(checkDay, 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
 })();
 </script>
 <script>
   document.addEventListener('DOMContentLoaded', function () {
-    if (typeof initCloudSync !== 'function') return;
+    if (typeof initCloudSync !== 'function') { goalsReady(); return; }
     initCloudSync({
       appKey: 'goals',
-      syncedKeys: ['goal_repeat_v1'],
+      syncedKeys: ['goal_repeat_v1', 'goal_days_v1'],
       syncedPrefixes: ['goals:'],
+      onReady: goalsReady,
       onApplied: function () {
         window.dispatchEvent(new CustomEvent('goals-changed'));
         window.dispatchEvent(new Event('storage'));

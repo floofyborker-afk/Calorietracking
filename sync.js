@@ -28,9 +28,10 @@
     const syncedKeys = (config && config.syncedKeys) || [];
     const syncedPrefixes = (config && config.syncedPrefixes) || [];
     const onApplied = config && config.onApplied;
-    if (!appKey || !window.supabase) return;
-    if (!SUPABASE_URL || !SUPABASE_KEY) return;
-    if (SUPABASE_URL.indexOf('PASTE-') === 0 || SUPABASE_KEY.indexOf('PASTE-') === 0) return;
+    // Called once, after the first load from the cloud has worked or failed.
+    const ready = function () { if (config && typeof config.onReady === 'function') config.onReady(); };
+    if (!appKey || !window.supabase || !SUPABASE_URL || !SUPABASE_KEY ||
+        SUPABASE_URL.indexOf('PASTE-') === 0 || SUPABASE_KEY.indexOf('PASTE-') === 0) { ready(); return; }
 
     const origSet = localStorage.setItem.bind(localStorage);
     const origRemove = localStorage.removeItem.bind(localStorage);
@@ -166,7 +167,7 @@
       } catch (e) { restore(); }
     }
 
-    pull();
+    pull().then(ready);
     supa.channel('app_state_' + appKey)
       .on('postgres_changes', {
         event: '*', schema: 'public', table: 'app_state', filter: 'key=eq.' + appKey,
